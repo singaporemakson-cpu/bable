@@ -1159,6 +1159,7 @@ internal fun BeingCustomizerSheet(
 fun PostDetailOverlay(
     post: FeedPost,
     author: UserProfile,
+    isOwnPost: Boolean = false,
     commentsStage: ProgressiveState<Unit>,
     onRetryComments: () -> Unit,
     onBack: () -> Unit,
@@ -1169,6 +1170,8 @@ fun PostDetailOverlay(
     onAddComment: (String) -> Unit,
     onToggleCommentLike: (String) -> Unit,
     onHidePost: () -> Unit,
+    onDeletePost: () -> Unit = {},
+    onReportPost: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val tokens = BableThemeTokens.colors
@@ -1227,7 +1230,9 @@ fun PostDetailOverlay(
                         shareTextViaAndroid(context, "Share Bable Moment", "${author.displayName}: ${post.caption}")
                     },
                     onToggleSave = onToggleSave,
-                    onMoreOptions = onHidePost,
+                    onMoreOptions = {
+                        if (isOwnPost) onDeletePost() else onReportPost()
+                    },
                 )
             }
 

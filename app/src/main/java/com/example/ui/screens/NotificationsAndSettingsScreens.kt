@@ -29,11 +29,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -337,6 +339,7 @@ private fun NotificationRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
+    currentUser: UserProfile? = null,
     preferences: AppPreferences,
     devNetworkProfile: NetworkSimulationProfile,
     onBack: () -> Unit,
@@ -346,10 +349,12 @@ fun SettingsScreen(
     onTogglePushAlerts: (Boolean) -> Unit,
     onSelectDevProfile: (NetworkSimulationProfile) -> Unit,
     onClearDevCaches: () -> Unit,
+    onSignOut: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val tokens = BableThemeTokens.colors
     var devLabExpanded by remember { mutableStateOf(false) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -614,6 +619,52 @@ fun SettingsScreen(
                 }
             }
 
+            // Account & Real-Time Cloud Session
+            item(key = "account_session") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.lg))
+                        .background(tokens.surface)
+                        .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Bable Account",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = tokens.textPrimary,
+                    )
+                    Text(
+                        text = if (currentUser != null) {
+                            "Signed in as ${currentUser.displayName} (@${currentUser.username}) · Synced live with Firebase Cloud Firestore."
+                        } else {
+                            "Synced live with Firebase Cloud Firestore."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary,
+                    )
+                    // Intentionally clean, non-glowing destructive button per Bable glow restraint guidelines
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sign_out_button")
+                            .clip(RoundedCornerShape(BableRadii.pill))
+                            .background(tokens.surfaceElevated)
+                            .border(1.dp, tokens.accentRose.copy(alpha = 0.55f), RoundedCornerShape(BableRadii.pill))
+                            .clickable { showSignOutConfirm = true }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Sign Out",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = tokens.accentRose,
+                        )
+                    }
+                }
+            }
+
             // About Card
             item(key = "about_bable") {
                 Column(
@@ -626,13 +677,50 @@ fun SettingsScreen(
                 ) {
                     BableBrandMark(showTagline = true)
                     Text(
-                        text = "Version 1.0 · Android-First Digital Being Social Network with progressive loading, fluid motion, and backend-ready services.",
+                        text = "Version 1.0 · Real-time Digital Being Social Network powered by Firebase Authentication and Cloud Firestore.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary,
                     )
                 }
             }
         }
+    }
+
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            containerColor = tokens.surface,
+            title = {
+                Text(
+                    text = "Sign out of Bable?",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.textPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = "Your profile, moments, and messages stay safely synced in Cloud Firestore until you sign back in.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSignOutConfirm = false
+                        onSignOut()
+                    },
+                    modifier = Modifier.testTag("confirm_sign_out_button"),
+                ) {
+                    Text("Sign Out", color = tokens.accentRose)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) {
+                    Text("Cancel", color = tokens.textSecondary)
+                }
+            },
+        )
     }
 }
 

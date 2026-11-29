@@ -141,6 +141,8 @@ fun HomeScreen(
     onToggleCommentLike: (String, String) -> Unit,
     onShareToBeing: (participantId: String, post: FeedPost, authorName: String) -> Unit,
     onHidePost: (String) -> Unit,
+    onDeletePost: (String) -> Unit = {},
+    onReportPost: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = BableThemeTokens.colors
@@ -467,15 +469,35 @@ fun HomeScreen(
                         optionsSheetPost = null
                     },
                 )
-                SheetActionRow(
-                    icon = BableIconType.CLOSE,
-                    label = "Hide moment from feed",
-                    tint = tokens.accentRose,
-                    onClick = {
-                        onHidePost(activeOptionsPost.id)
-                        optionsSheetPost = null
-                    },
-                )
+                if (activeOptionsPost.authorId == currentUserId) {
+                    SheetActionRow(
+                        icon = BableIconType.CLOSE,
+                        label = "Delete moment",
+                        tint = tokens.accentRose,
+                        onClick = {
+                            onDeletePost(activeOptionsPost.id)
+                            optionsSheetPost = null
+                        },
+                    )
+                } else {
+                    SheetActionRow(
+                        icon = BableIconType.CLOSE,
+                        label = "Hide moment from feed",
+                        onClick = {
+                            onHidePost(activeOptionsPost.id)
+                            optionsSheetPost = null
+                        },
+                    )
+                    SheetActionRow(
+                        icon = BableIconType.CLOSE,
+                        label = "Report moment",
+                        tint = tokens.accentRose,
+                        onClick = {
+                            onReportPost(activeOptionsPost.id)
+                            optionsSheetPost = null
+                        },
+                    )
+                }
             }
         }
     }

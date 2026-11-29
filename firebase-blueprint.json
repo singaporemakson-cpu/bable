@@ -1,0 +1,342 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Public Digital Being profile for a Bable user (contains zero private email PII)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID" },
+        "displayName": { "type": "string", "description": "Public display name" },
+        "username": { "type": "string", "description": "Globally unique normalized lowercase handle" },
+        "bio": { "type": "string", "description": "Profile bio" },
+        "pronouns": { "type": "string", "description": "Optional pronouns" },
+        "website": { "type": "string", "description": "Optional external website URL" },
+        "discoverable": { "type": "boolean", "description": "Whether profile appears in Discover queries" },
+        "privateAccount": { "type": "boolean", "description": "Private account toggle" },
+        "showPronounsPublicly": { "type": "boolean" },
+        "showWebsitePublicly": { "type": "boolean" },
+        "allowProfileVideoAutoplay": { "type": "boolean" },
+        "showTaggedPostsPublicly": { "type": "boolean" },
+        "beingBodyColorHex": { "type": "integer" },
+        "beingAuraColorHex": { "type": "integer" },
+        "beingCheekColorHex": { "type": "integer" },
+        "beingAccessory": { "type": "string" },
+        "beingExpression": { "type": "string" },
+        "beingMoodLabel": { "type": "string" },
+        "avatarPhotoUri": { "type": "string" },
+        "avatarVideoUri": { "type": "string" },
+        "avatarVideoCoverUri": { "type": "string" },
+        "avatarVideoDurationMs": { "type": "integer" },
+        "avatarVideoTrimStartMs": { "type": "integer" },
+        "avatarVideoTrimEndMs": { "type": "integer" },
+        "preferVideoAvatar": { "type": "boolean" },
+        "atmosphere": { "type": "string" },
+        "backgroundStyle": { "type": "string" },
+        "accentColorHex": { "type": "integer" },
+        "gridColumns": { "type": "string" },
+        "showMoodChip": { "type": "boolean" },
+        "showHighlightsRow": { "type": "boolean" },
+        "relationshipStatus": { "type": "string" },
+        "relationshipCustomStatus": { "type": "string" },
+        "relationshipPublic": { "type": "boolean" },
+        "relationshipLinkedUserId": { "type": "string" },
+        "relationshipLinkedUsername": { "type": "string" },
+        "relationshipLinkedDisplayName": { "type": "string" },
+        "relationshipMutuallyConfirmed": { "type": "boolean" },
+        "highlights": { "type": "array" },
+        "interests": { "type": "array" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
+        "postsCount": { "type": "integer" },
+        "online": { "type": "boolean" },
+        "verifiedBeing": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "username", "discoverable", "followersCount", "followingCount", "postsCount", "verifiedBeing", "createdAt", "updatedAt"]
+    },
+    "PrivateAccount": {
+      "title": "PrivateAccount",
+      "description": "Owner-only private PII and hidden/blocked preferences",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "hiddenPostIds": { "type": "array" },
+        "blockedUserIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "hiddenPostIds", "blockedUserIds", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Atomic unique handle reservation keyed by normalized lowercase username",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "username": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "username", "createdAt"]
+    },
+    "FollowEdge": {
+      "title": "FollowEdge",
+      "description": "Follower or following directional edge",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "SavedPostRef": {
+      "title": "SavedPostRef",
+      "description": "Bookmark reference to a saved post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "savedAt"]
+    },
+    "LikedPostRef": {
+      "title": "LikedPostRef",
+      "description": "Per-user record of a liked post for O(1) client sync",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "createdAt"]
+    },
+    "SeenStoryRef": {
+      "title": "SeenStoryRef",
+      "description": "Per-user record of a viewed Pulse story",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string" },
+        "seenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storyId", "seenAt"]
+    },
+    "DraftPost": {
+      "title": "DraftPost",
+      "description": "Owner-only unpublished draft post",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "caption": { "type": "string" },
+        "mediaItems": { "type": "array" },
+        "privacy": { "type": "string" },
+        "filterTag": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "caption", "mediaItems", "privacy", "filterTag", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Real-time activity notification for a user",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "actorId": { "type": "string" },
+        "message": { "type": "string" },
+        "read": { "type": "boolean" },
+        "targetPostId": { "type": "string" },
+        "proposedRelationshipStatus": { "type": "string" },
+        "actionResolved": { "type": "boolean" },
+        "actionOutcomeLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "actorId", "message", "read", "actionResolved", "createdAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Social feed moment published by a user",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "type": { "type": "string" },
+        "mediaItems": { "type": "array" },
+        "caption": { "type": "string" },
+        "textCardTitle": { "type": "string" },
+        "videoDurationLabel": { "type": "string" },
+        "locationOrVibe": { "type": "string" },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "visibility": { "type": "string" },
+        "category": { "type": "string" },
+        "filterTag": { "type": "string" },
+        "taggedUserIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "type", "mediaItems", "caption", "likesCount", "commentsCount", "visibility", "category", "filterTag", "taggedUserIds", "createdAt", "updatedAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Like record on a post keyed by liker UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Comment on a post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorBeingBodyHex": { "type": "integer" },
+        "authorBeingAuraHex": { "type": "integer" },
+        "authorBeingAccessory": { "type": "string" },
+        "authorBeingExpression": { "type": "string" },
+        "text": { "type": "string" },
+        "likesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorId", "authorName", "authorUsername", "authorBeingBodyHex", "authorBeingAuraHex", "authorBeingAccessory", "authorBeingExpression", "text", "likesCount", "createdAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "24-hour Pulse story published by a user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "visibility": { "type": "string" },
+        "slides": { "type": "array" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "visibility", "slides", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Real-time 1:1 messaging thread between two users",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadCounts": { "type": "object" },
+        "mutedBy": { "type": "array" },
+        "typingBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "lastMessageText", "lastMessageSenderId", "lastMessageAt", "unreadCounts", "mutedBy", "typingBy", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Message inside a 1:1 conversation with denormalized memberUids",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "senderId": { "type": "string" },
+        "type": { "type": "string" },
+        "text": { "type": "string" },
+        "mediaKind": { "type": "string" },
+        "mediaUri": { "type": "string" },
+        "voiceDurationSec": { "type": "integer" },
+        "read": { "type": "boolean" },
+        "reaction": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "memberUids", "senderId", "type", "text", "voiceDurationSec", "read", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Write-only content or user moderation report",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "reason", "createdAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Public Digital Being profiles (no email PII)"
+    },
+    "users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateAccount" },
+      "description": "Owner-only private account data and email PII"
+    },
+    "usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Globally unique case-insensitive username reservations"
+    },
+    "users/{userId}/followers/{followerId}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Users following userId"
+    },
+    "users/{userId}/following/{targetId}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Users followed by userId"
+    },
+    "users/{userId}/saved/{postId}": {
+      "schema": { "$ref": "#/entities/SavedPostRef" },
+      "description": "Owner-only saved post bookmarks"
+    },
+    "users/{userId}/likedPosts/{postId}": {
+      "schema": { "$ref": "#/entities/LikedPostRef" },
+      "description": "Owner-only liked post index"
+    },
+    "users/{userId}/seenStories/{storyId}": {
+      "schema": { "$ref": "#/entities/SeenStoryRef" },
+      "description": "Owner-only viewed story index"
+    },
+    "users/{userId}/drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/DraftPost" },
+      "description": "Owner-only draft posts"
+    },
+    "users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Owner-only real-time activity inbox"
+    },
+    "posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Real-time feed and Discover posts"
+    },
+    "posts/{postId}/likes/{uid}": {
+      "schema": { "$ref": "#/entities/PostLike" },
+      "description": "Per-user like record on a post"
+    },
+    "posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Real-time comments on a post"
+    },
+    "stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "24-hour Pulses"
+    },
+    "conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Real-time 1:1 messaging threads"
+    },
+    "conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Real-time messages inside a 1:1 conversation"
+    },
+    "reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Write-only moderation reports"
+    }
+  }
+}

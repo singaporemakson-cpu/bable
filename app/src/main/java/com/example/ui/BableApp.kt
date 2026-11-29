@@ -81,7 +81,10 @@ private sealed interface BableDestination {
 }
 
 @Composable
-fun BableApp(viewModel: BableViewModel) {
+fun BableApp(
+    viewModel: BableViewModel,
+    onSignOut: () -> Unit = {},
+) {
     val tokens = BableThemeTokens.colors
     val reducedMotion = rememberReducedMotion()
 
@@ -229,6 +232,8 @@ fun BableApp(viewModel: BableViewModel) {
                             onToggleCommentLike = viewModel::toggleCommentLike,
                             onShareToBeing = viewModel::sharePostToBeing,
                             onHidePost = viewModel::hidePost,
+                            onDeletePost = viewModel::deleteOwnPost,
+                            onReportPost = { postId -> viewModel.reportPost(postId) },
                         )
 
                         BableTab.DISCOVER -> DiscoverScreen(
@@ -479,6 +484,7 @@ fun BableApp(viewModel: BableViewModel) {
 
                 BableDestination.Settings -> {
                     SettingsScreen(
+                        currentUser = users[currentUserId],
                         preferences = appPreferences,
                         devNetworkProfile = devNetworkProfile,
                         onBack = { popOverlay() },
@@ -488,6 +494,10 @@ fun BableApp(viewModel: BableViewModel) {
                         onTogglePushAlerts = viewModel::setPushAlertsEnabled,
                         onSelectDevProfile = viewModel::setDevNetworkProfile,
                         onClearDevCaches = viewModel::clearLoadingCaches,
+                        onSignOut = {
+                            popOverlay()
+                            onSignOut()
+                        },
                     )
                 }
 
@@ -502,6 +512,7 @@ fun BableApp(viewModel: BableViewModel) {
                         PostDetailOverlay(
                             post = post,
                             author = author,
+                            isOwnPost = post.authorId == currentUserId,
                             commentsStage = commentsStages[pid] ?: ProgressiveState.Loading(),
                             onRetryComments = { viewModel.loadCommentsProgressively(pid, forceRefresh = true) },
                             onBack = { popOverlay() },
@@ -514,6 +525,13 @@ fun BableApp(viewModel: BableViewModel) {
                             onHidePost = {
                                 viewModel.hidePost(post.id)
                                 popOverlay()
+                            },
+                            onDeletePost = {
+                                viewModel.deleteOwnPost(post.id)
+                                popOverlay()
+                            },
+                            onReportPost = {
+                                viewModel.reportPost(post.id)
                             },
                         )
                     }

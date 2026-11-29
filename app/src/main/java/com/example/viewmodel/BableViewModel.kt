@@ -1,8 +1,16 @@
 package com.example.viewmodel
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.firebase.FirestoreBableRepository
+import com.example.data.firebase.GoogleAuthManager
+import com.example.data.firebase.ProfileBootstrapState
+import com.example.data.firebase.UsernameAlreadyTakenException
+import com.example.data.firebase.UsernameStatus
 import com.example.data.model.Conversation
 import com.example.data.model.DigitalBeingConfig
 import com.example.data.model.DiscoverCategory
@@ -32,13 +40,14 @@ import com.example.data.service.FollowerService
 import com.example.data.service.InteractionService
 import com.example.data.service.MediaUploadService
 import com.example.data.service.MessagingService
-import com.example.data.service.MockBableRepository
 import com.example.data.service.NotificationService
 import com.example.data.service.PostService
 import com.example.data.service.ProfileService
 import com.example.data.service.RelationshipService
 import com.example.ui.theme.GlowIntensity
 import com.example.ui.theme.ThemeMode
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -49,10 +58,18 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class BableViewModel(application: Application) : AndroidViewModel(application) {
+class BableViewModel(
+    appContext: Context,
+    databaseId: String,
+    userId: String,
+    userEmail: String,
+) : ViewModel() {
 
-    // Replaceable service bindings (backed by deterministic MockBableRepository in phase 1)
-    private val repository = MockBableRepository()
+    private val repository = FirestoreBableRepository(
+        db = FirebaseFirestore.getInstance(databaseId),
+        uid = userId,
+        userEmail = userEmail,
+    )
     private val authService: AuthService = repository
     private val profileService: ProfileService = repository
     private val feedService: FeedService = repository
@@ -64,8 +81,11 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
     private val notificationService: NotificationService = repository
     private val mediaUploadService: MediaUploadService = repository
 
-    private val preferencesRepo = ThemePreferencesRepository(application.applicationContext)
-    val loadingEngine = ProgressiveLoadingEngine(application.applicationContext)
+    private val preferencesRepo = ThemePreferencesRepository(appContext)
+    val loadingEngine = ProgressiveLoadingEngine(appContext)
+
+    val profileBootstrapState: StateFlow<ProfileBootstrapState> = repository.profileBootstrapState
+    val lastSyncError: StateFlow<String?> = repository.lastSyncError
 
     val currentUserId: StateFlow<String> = authService.currentUserId
     val users: StateFlow<Map<String, UserProfile>> = profileService.users
@@ -99,7 +119,7 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = AppPreferences(),
     )
 
-    // Progressive Stage States per destination (supporting Stage 1-5 + Retry + Cancellation)
+    // Progressive Stage States per destination
     private val _feedStage = MutableStateFlow<ProgressiveState<Unit>>(ProgressiveState.Ready(Unit))
     val feedStage: StateFlow<ProgressiveState<Unit>> = _feedStage.asStateFlow()
 
@@ -130,18 +150,44 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
-    // Track active cancellable screen jobs so leaving a screen cancels in-flight requests
     private val activeJobs = mutableMapOf<String, Job>()
 
     init {
-        // Warm initial home feed progressively on first launch
         loadFeedProgressively(forceRefresh = false)
     }
 
     override fun onCleared() {
         super.onCleared()
         activeJobs.values.forEach { it.cancel() }
+        repository.close()
         loadingEngine.release()
+    }
+
+    fun signOut(context: Context) {
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
+        repository.close()
+        viewModelScope.launch {
+            GoogleAuthManager.signOut(context)
+        }
+    }
+
+    suspend fun checkUsernameAvailability(rawUsername: String): UsernameStatus {
+        return repository.checkUsernameAvailability(rawUsername)
+    }
+
+    suspend fun completeBeingOnboarding(
+        displayName: String,
+        username: String,
+        bio: String,
+        being: DigitalBeingConfig,
+    ): Result<Unit> {
+        return repository.completeBeingOnboarding(
+            displayName = displayName,
+            rawUsername = username,
+            bio = bio,
+            being = being,
+        )
     }
 
     fun cancelRequest(key: String) {
@@ -154,6 +200,23 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun showBanner(message: String) {
         _statusBanner.value = message
+    }
+
+    private inline fun launchSafe(
+        errorMessage: String = "Action could not be completed. Please try again.",
+        crossinline block: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UsernameAlreadyTakenException) {
+                showBanner(e.message ?: "That username is already taken.")
+            } catch (e: Exception) {
+                showBanner(errorMessage)
+            }
+        }
     }
 
     fun setDevNetworkProfile(profile: NetworkSimulationProfile) {
@@ -245,6 +308,7 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadCommentsProgressively(postId: String, forceRefresh: Boolean = false) {
+        repository.observeCommentsForPost(postId)
         val key = "comments_$postId"
         activeJobs[key]?.cancel()
         activeJobs[key] = viewModelScope.launch {
@@ -259,6 +323,7 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadChatProgressively(conversationId: String, forceRefresh: Boolean = false) {
+        repository.ensureMessagesListener(conversationId)
         val key = "chat_$conversationId"
         activeJobs[key]?.cancel()
         activeJobs[key] = viewModelScope.launch {
@@ -297,42 +362,53 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadMorePosts() {
         if (_isLoadingMore.value || !hasMoreFeed.value) return
-        viewModelScope.launch {
+        launchSafe {
             _isLoadingMore.value = true
-            feedService.loadNextPage()
-            _isLoadingMore.value = false
+            try {
+                feedService.loadNextPage()
+            } finally {
+                _isLoadingMore.value = false
+            }
         }
     }
 
-    fun toggleLike(postId: String) {
-        viewModelScope.launch { interactionService.toggleLike(postId) }
+    fun toggleLike(postId: String) = launchSafe("Could not update like") {
+        interactionService.toggleLike(postId)
     }
 
-    fun doubleTapLike(postId: String) {
-        viewModelScope.launch { interactionService.setLiked(postId) }
+    fun doubleTapLike(postId: String) = launchSafe("Could not like moment") {
+        interactionService.setLiked(postId)
     }
 
-    fun toggleSave(postId: String) {
-        viewModelScope.launch { interactionService.toggleSave(postId) }
+    fun toggleSave(postId: String) = launchSafe("Could not update saved state") {
+        interactionService.toggleSave(postId)
     }
 
-    fun addComment(postId: String, text: String) {
-        viewModelScope.launch { interactionService.addComment(postId, text) }
+    fun addComment(postId: String, text: String) = launchSafe("Could not post comment") {
+        interactionService.addComment(postId, text)
     }
 
-    fun toggleCommentLike(postId: String, commentId: String) {
-        viewModelScope.launch { interactionService.toggleCommentLike(postId, commentId) }
+    fun toggleCommentLike(postId: String, commentId: String) = launchSafe("Could not update comment like") {
+        interactionService.toggleCommentLike(postId, commentId)
     }
 
-    fun hidePost(postId: String) {
-        viewModelScope.launch {
-            postService.hidePost(postId)
-            showBanner("Post hidden from your feed")
-        }
+    fun hidePost(postId: String) = launchSafe("Could not hide moment") {
+        postService.hidePost(postId)
+        showBanner("Post hidden from your feed")
     }
 
-    fun sharePostToBeing(participantId: String, post: FeedPost, authorName: String) {
-        viewModelScope.launch {
+    fun deleteOwnPost(postId: String) = launchSafe("Could not delete moment") {
+        repository.deleteOwnPost(postId)
+        showBanner("Moment deleted")
+    }
+
+    fun reportPost(postId: String, reason: String = "Reported from feed") = launchSafe("Could not send report") {
+        repository.reportTarget("POST", postId, reason)
+        showBanner("Report submitted for review")
+    }
+
+    fun sharePostToBeing(participantId: String, post: FeedPost, authorName: String) =
+        launchSafe("Could not share moment") {
             val convId = messagingService.getOrCreateConversation(participantId)
             messagingService.sendTextMessage(
                 convId,
@@ -340,25 +416,22 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
             )
             showBanner("Shared moment to Messages")
         }
+
+    fun markPulseSeen(pulseId: String) = launchSafe {
+        feedService.markPulseSeen(pulseId)
     }
 
-    fun markPulseSeen(pulseId: String) {
-        viewModelScope.launch { feedService.markPulseSeen(pulseId) }
-    }
-
-    fun publishPulse(media: MediaSource, caption: String, moodTag: String?) {
-        viewModelScope.launch {
+    fun publishPulse(media: MediaSource, caption: String, moodTag: String?) =
+        launchSafe("Could not publish Pulse") {
             feedService.publishPulse(media, caption, moodTag)
-            showBanner("Your Pulse is live")
+            showBanner("Your Pulse is live for 24h")
         }
-    }
 
-    fun replyToPulse(participantId: String, pulseCaption: String, replyText: String) {
-        viewModelScope.launch {
+    fun replyToPulse(participantId: String, pulseCaption: String, replyText: String) =
+        launchSafe("Could not send reply") {
             messagingService.sendPulseReply(participantId, pulseCaption, replyText)
             showBanner("Reply sent to messages")
         }
-    }
 
     fun publishPost(
         type: PostType,
@@ -370,24 +443,22 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
         category: DiscoverCategory,
         filterTag: String,
         onPublished: () -> Unit,
-    ) {
-        viewModelScope.launch {
-            val prepared = mediaItems.map { item ->
-                if (item is MediaSource.ContentUri) mediaUploadService.prepareMedia(item.uriString) else item
-            }
-            postService.publishPost(
-                type = type,
-                mediaItems = prepared,
-                caption = caption,
-                textCardTitle = textCardTitle,
-                locationOrVibe = locationOrVibe,
-                privacy = privacy,
-                category = category,
-                filterTag = filterTag,
-            )
-            showBanner("Moment synced to Bable")
-            onPublished()
+    ) = launchSafe("Could not publish moment") {
+        val prepared = mediaItems.map { item ->
+            if (item is MediaSource.ContentUri) mediaUploadService.prepareMedia(item.uriString) else item
         }
+        postService.publishPost(
+            type = type,
+            mediaItems = prepared,
+            caption = caption,
+            textCardTitle = textCardTitle,
+            locationOrVibe = locationOrVibe,
+            privacy = privacy,
+            category = category,
+            filterTag = filterTag,
+        )
+        showBanner("Moment synced to Bable")
+        onPublished()
     }
 
     fun saveDraft(
@@ -396,37 +467,31 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
         mediaItems: List<MediaSource>,
         privacy: PostPrivacy,
         filterTag: String,
-    ) {
-        viewModelScope.launch {
-            postService.saveDraft(type, caption, mediaItems, privacy, filterTag)
-            showBanner("Draft saved")
-        }
+    ) = launchSafe("Could not save draft") {
+        postService.saveDraft(type, caption, mediaItems, privacy, filterTag)
+        showBanner("Draft saved to cloud")
     }
 
-    fun deleteDraft(draftId: String) {
-        viewModelScope.launch { postService.deleteDraft(draftId) }
+    fun deleteDraft(draftId: String) = launchSafe("Could not delete draft") {
+        postService.deleteDraft(draftId)
     }
 
-    fun toggleFollow(targetUserId: String) {
-        viewModelScope.launch { followerService.toggleFollow(targetUserId) }
+    fun toggleFollow(targetUserId: String) = launchSafe("Could not update follow status") {
+        followerService.toggleFollow(targetUserId)
     }
 
-    fun respondToFollowRequest(notificationId: String, accept: Boolean) {
-        viewModelScope.launch { followerService.respondToFollowRequest(notificationId, accept) }
+    fun respondToFollowRequest(notificationId: String, accept: Boolean) = launchSafe {
+        followerService.respondToFollowRequest(notificationId, accept)
     }
 
-    fun updateProfile(displayName: String, bio: String) {
-        viewModelScope.launch {
-            profileService.updateCurrentUserProfile(displayName, bio)
-            showBanner("Profile updated")
-        }
+    fun updateProfile(displayName: String, bio: String) = launchSafe("Could not update profile") {
+        profileService.updateCurrentUserProfile(displayName, bio)
+        showBanner("Profile updated")
     }
 
-    fun updateDigitalBeing(config: DigitalBeingConfig) {
-        viewModelScope.launch {
-            profileService.updateCurrentUserBeing(config)
-            showBanner("Digital Being synced")
-        }
+    fun updateDigitalBeing(config: DigitalBeingConfig) = launchSafe("Could not sync Digital Being") {
+        profileService.updateCurrentUserBeing(config)
+        showBanner("Digital Being synced")
     }
 
     fun saveFullProfile(
@@ -441,121 +506,103 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
         relationship: RelationshipInfo,
         pendingMutualPartnerId: String?,
         pendingMutualStatus: RelationshipStatusType?,
-    ) {
-        viewModelScope.launch {
-            profileService.updateFullProfile(
-                displayName = displayName,
-                username = username,
-                pronouns = pronouns,
-                bio = bio,
-                website = website,
-                avatarMedia = avatarMedia,
-                customization = customization,
-                privacy = privacy,
-            )
-            relationshipService.updateRelationship(relationship)
-            if (pendingMutualPartnerId != null && pendingMutualStatus != null) {
-                relationshipService.requestMutualLink(pendingMutualPartnerId, pendingMutualStatus)
-                showBanner("Profile saved · Mutual confirmation sent")
-            } else {
-                showBanner("Profile synced ✨")
-            }
+    ) = launchSafe("Could not save profile changes") {
+        profileService.updateFullProfile(
+            displayName = displayName,
+            username = username,
+            pronouns = pronouns,
+            bio = bio,
+            website = website,
+            avatarMedia = avatarMedia,
+            customization = customization,
+            privacy = privacy,
+        )
+        relationshipService.updateRelationship(relationship)
+        if (pendingMutualPartnerId != null && pendingMutualStatus != null) {
+            relationshipService.requestMutualLink(pendingMutualPartnerId, pendingMutualStatus)
+            showBanner("Profile saved · Mutual confirmation sent")
+        } else {
+            showBanner("Profile synced")
         }
     }
 
-    fun updateAvatarMedia(avatarMedia: ProfileAvatarMedia, feedbackMessage: String = "Profile avatar updated") {
-        viewModelScope.launch {
+    fun updateAvatarMedia(avatarMedia: ProfileAvatarMedia, feedbackMessage: String = "Profile avatar updated") =
+        launchSafe("Could not update avatar") {
             profileService.updateAvatarMedia(avatarMedia)
             showBanner(feedbackMessage)
         }
+
+    fun saveHighlight(highlight: StoryHighlight) = launchSafe("Could not save highlight") {
+        profileService.saveHighlight(highlight)
+        showBanner("Highlight \"${highlight.title}\" saved")
     }
 
-    fun saveHighlight(highlight: StoryHighlight) {
-        viewModelScope.launch {
-            profileService.saveHighlight(highlight)
-            showBanner("Highlight \"${highlight.title}\" saved")
-        }
+    fun deleteHighlight(highlightId: String) = launchSafe("Could not remove highlight") {
+        profileService.deleteHighlight(highlightId)
+        showBanner("Highlight removed")
     }
 
-    fun deleteHighlight(highlightId: String) {
-        viewModelScope.launch {
-            profileService.deleteHighlight(highlightId)
-            showBanner("Highlight removed")
-        }
+    fun reorderHighlights(orderedIds: List<String>) = launchSafe("Could not reorder highlights") {
+        profileService.reorderHighlights(orderedIds)
+        showBanner("Highlights order updated")
     }
 
-    fun reorderHighlights(orderedIds: List<String>) {
-        viewModelScope.launch {
-            profileService.reorderHighlights(orderedIds)
-            showBanner("Highlights order updated")
-        }
+    fun updateRelationship(info: RelationshipInfo) = launchSafe("Could not save relationship status") {
+        relationshipService.updateRelationship(info)
+        showBanner("Relationship preferences saved")
     }
 
-    fun updateRelationship(info: RelationshipInfo) {
-        viewModelScope.launch {
-            relationshipService.updateRelationship(info)
-            showBanner("Relationship preferences saved")
-        }
-    }
-
-    fun requestMutualRelationshipLink(targetUserId: String, statusType: RelationshipStatusType) {
-        viewModelScope.launch {
+    fun requestMutualRelationshipLink(targetUserId: String, statusType: RelationshipStatusType) =
+        launchSafe("Could not send relationship request") {
             relationshipService.requestMutualLink(targetUserId, statusType)
-            showBanner("Mutual confirmation sent — check Notifications")
+            showBanner("Mutual confirmation sent")
         }
+
+    fun respondToRelationshipRequest(notificationId: String, accept: Boolean) = launchSafe {
+        relationshipService.respondToRelationshipRequest(notificationId, accept)
+        if (accept) showBanner("Relationship mutually linked")
     }
 
-    fun respondToRelationshipRequest(notificationId: String, accept: Boolean) {
-        viewModelScope.launch {
-            relationshipService.respondToRelationshipRequest(notificationId, accept)
-            if (accept) showBanner("Relationship mutually linked")
-        }
-    }
-
-    fun openOrCreateConversation(participantId: String, onReady: (String) -> Unit) {
-        viewModelScope.launch {
+    fun openOrCreateConversation(participantId: String, onReady: (String) -> Unit) =
+        launchSafe("Could not open conversation") {
             val id = messagingService.getOrCreateConversation(participantId)
             messagingService.markConversationRead(id)
             onReady(id)
         }
+
+    fun markConversationRead(conversationId: String) = launchSafe {
+        messagingService.markConversationRead(conversationId)
     }
 
-    fun markConversationRead(conversationId: String) {
-        viewModelScope.launch { messagingService.markConversationRead(conversationId) }
+    fun sendTextMessage(conversationId: String, text: String) = launchSafe("Could not send message") {
+        messagingService.sendTextMessage(conversationId, text)
     }
 
-    fun sendTextMessage(conversationId: String, text: String) {
-        viewModelScope.launch { messagingService.sendTextMessage(conversationId, text) }
-    }
-
-    fun sendMediaMessage(conversationId: String, uriString: String, caption: String = "") {
-        viewModelScope.launch {
+    fun sendMediaMessage(conversationId: String, uriString: String, caption: String = "") =
+        launchSafe("Could not send media") {
             val media = mediaUploadService.prepareMedia(uriString)
             messagingService.sendMediaMessage(conversationId, media, caption)
         }
+
+    fun sendVoiceMessage(conversationId: String, durationSec: Int) = launchSafe("Could not send voice note") {
+        messagingService.sendVoiceMessage(conversationId, durationSec)
     }
 
-    fun sendVoiceMessage(conversationId: String, durationSec: Int) {
-        viewModelScope.launch { messagingService.sendVoiceMessage(conversationId, durationSec) }
+    fun reactToMessage(conversationId: String, messageId: String, reaction: String?) = launchSafe {
+        messagingService.reactToMessage(conversationId, messageId, reaction)
     }
 
-    fun reactToMessage(conversationId: String, messageId: String, reaction: String?) {
-        viewModelScope.launch { messagingService.reactToMessage(conversationId, messageId, reaction) }
+    fun toggleMuteConversation(conversationId: String) = launchSafe {
+        messagingService.toggleMuteConversation(conversationId)
     }
 
-    fun toggleMuteConversation(conversationId: String) {
-        viewModelScope.launch { messagingService.toggleMuteConversation(conversationId) }
+    fun clearConversation(conversationId: String) = launchSafe("Could not clear messages") {
+        messagingService.clearConversation(conversationId)
+        showBanner("Your messages were cleared")
     }
 
-    fun clearConversation(conversationId: String) {
-        viewModelScope.launch {
-            messagingService.clearConversation(conversationId)
-            showBanner("Conversation cleared")
-        }
-    }
-
-    fun markAllNotificationsRead() {
-        viewModelScope.launch { notificationService.markAllRead() }
+    fun markAllNotificationsRead() = launchSafe {
+        notificationService.markAllRead()
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -572,5 +619,23 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPushAlertsEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesRepo.setPushAlertsEnabled(enabled) }
+    }
+
+    companion object {
+        fun factory(
+            appContext: Context,
+            databaseId: String,
+            userId: String,
+            userEmail: String,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                BableViewModel(
+                    appContext = appContext.applicationContext,
+                    databaseId = databaseId,
+                    userId = userId,
+                    userEmail = userEmail,
+                )
+            }
+        }
     }
 }
