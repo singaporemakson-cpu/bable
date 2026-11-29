@@ -31,6 +31,20 @@ interface ProfileService {
     fun getProfile(userId: String): UserProfile?
     suspend fun updateCurrentUserProfile(displayName: String, bio: String)
     suspend fun updateCurrentUserBeing(being: DigitalBeingConfig)
+    suspend fun updateFullProfile(
+        displayName: String,
+        username: String,
+        pronouns: String,
+        bio: String,
+        website: String,
+        avatarMedia: com.example.data.model.ProfileAvatarMedia,
+        customization: com.example.data.model.ProfileCustomization,
+        privacy: com.example.data.model.ProfilePrivacySettings,
+    )
+    suspend fun updateAvatarMedia(avatarMedia: com.example.data.model.ProfileAvatarMedia)
+    suspend fun saveHighlight(highlight: com.example.data.model.StoryHighlight)
+    suspend fun deleteHighlight(highlightId: String)
+    suspend fun reorderHighlights(orderedIds: List<String>)
 }
 
 interface FeedService {

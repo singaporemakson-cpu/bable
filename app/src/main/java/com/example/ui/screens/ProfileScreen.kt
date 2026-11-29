@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -39,8 +42,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -61,23 +62,29 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.BeingAccessory
 import com.example.data.model.BeingExpression
 import com.example.data.model.DigitalBeingConfig
 import com.example.data.model.FeedPost
-import com.example.data.model.RelationshipInfo
-import com.example.data.model.RelationshipStatusType
+import com.example.data.model.PostType
+import com.example.data.model.PulseSlide
+import com.example.data.model.StoryHighlight
 import com.example.data.model.UserProfile
 import com.example.data.network.ProgressiveState
+import com.example.media.ProfileMediaProcessor
 import com.example.ui.components.BableIconCircleButton
 import com.example.ui.components.BableMediaView
 import com.example.ui.components.BablePillButton
 import com.example.ui.components.CommentsListSkeleton
 import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.components.HighlightCoverCircle
+import com.example.ui.components.HighlightEditorSheet
+import com.example.ui.components.HighlightViewerOverlay
 import com.example.ui.components.NetworkErrorRetryCard
+import com.example.ui.components.ProfileAvatarMediaView
 import com.example.ui.components.ProfileDetailsSkeleton
 import com.example.ui.components.ProfileGridSkeleton
 import com.example.ui.components.RelationshipPill
@@ -93,28 +100,37 @@ import com.example.ui.theme.bableCosmicBackdrop
 import com.example.ui.theme.bableInteractiveLight
 import com.example.ui.theme.bableLuminousEdge
 
+private enum class ProfileMediaTab(val label: String) {
+    POSTS("Posts"),
+    VIDEOS("Videos"),
+    TAGGED("Tagged"),
+    SAVED("Saved"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     user: UserProfile,
     isCurrentUser: Boolean,
-    allUsers: Map<String, UserProfile>,
     userPosts: List<FeedPost>,
+    taggedPosts: List<FeedPost>,
     savedPosts: List<FeedPost>,
+    availableHighlightSlides: List<PulseSlide> = emptyList(),
     profileStage: ProgressiveState<Unit> = ProgressiveState.Ready(Unit),
     hapticsEnabled: Boolean,
     listState: LazyListState = rememberLazyListState(),
     onRetry: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
+    onOpenEditBeing: () -> Unit = {},
     onToggleFollow: () -> Unit,
     onMessageUser: () -> Unit,
     onOpenProfile: (String) -> Unit,
     onOpenPost: (FeedPost) -> Unit,
-    onUpdateProfile: (displayName: String, bio: String) -> Unit,
     onUpdateBeing: (DigitalBeingConfig) -> Unit,
-    onUpdateRelationship: (RelationshipInfo) -> Unit,
-    onRequestMutualLink: (String, RelationshipStatusType) -> Unit,
+    onSaveHighlight: (StoryHighlight) -> Unit = {},
+    onDeleteHighlight: (String) -> Unit = {},
+    onReorderHighlights: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (onBack != null) {
@@ -125,157 +141,222 @@ fun ProfileScreen(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
 
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var showCustomizer by remember { mutableStateOf(false) }
-    var showEditSheet by remember { mutableStateOf(false) }
-    var showFollowOptionsSheet by remember { mutableStateOf(false) }
-    var heroEntered by remember(user.id) { mutableStateOf(isCurrentUser) }
-
-    LaunchedEffect(user.id) {
-        heroEntered = true
+    val availableTabs = remember(isCurrentUser, user.privacy.showTaggedPostsPublicly) {
+        buildList {
+            add(ProfileMediaTab.POSTS)
+            add(ProfileMediaTab.VIDEOS)
+            if (isCurrentUser || user.privacy.showTaggedPostsPublicly) {
+                add(ProfileMediaTab.TAGGED)
+            }
+            if (isCurrentUser) {
+                add(ProfileMediaTab.SAVED)
+            }
+        }
     }
 
-    // Shared-element-style morph scale on avatar arrival
+    var selectedTabIndex by remember(user.id) { mutableIntStateOf(0) }
+    val activeTab = availableTabs.getOrElse(selectedTabIndex) { ProfileMediaTab.POSTS }
+
+    var showCustomizer by remember { mutableStateOf(false) }
+    var showFollowOptionsSheet by remember { mutableStateOf(false) }
+    var showAvatarQuickSheet by remember { mutableStateOf(false) }
+    var viewingHighlight by remember { mutableStateOf<StoryHighlight?>(null) }
+    var editingHighlight by remember { mutableStateOf<StoryHighlight?>(null) }
+    var showCreateHighlight by remember { mutableStateOf(false) }
+
+    var heroEntered by remember(user.id) { mutableStateOf(isCurrentUser) }
+    LaunchedEffect(user.id) { heroEntered = true }
+
     val avatarMorphScale by animateFloatAsState(
-        targetValue = if (heroEntered) 1f else 0.72f,
+        targetValue = if (heroEntered) 1f else 0.74f,
         animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
         label = "profile_avatar_morph",
     )
 
-    val displayedPosts = if (isCurrentUser && selectedTab == 1) savedPosts else userPosts
+    val effectiveAccent = user.customization.customAccentColor ?: tokens.primary
+    val atmospherePrimary = if (tokens.isDark) {
+        Color(user.customization.atmosphere.darkPrimaryHex)
+    } else {
+        Color(user.customization.atmosphere.lightPrimaryHex)
+    }
+    val atmosphereSecondary = if (tokens.isDark) {
+        Color(user.customization.atmosphere.darkSecondaryHex)
+    } else {
+        Color(user.customization.atmosphere.lightSecondaryHex)
+    }
+
+    val videoPosts = remember(userPosts) { userPosts.filter { it.type == PostType.VIDEO } }
+    val displayedPosts = when (activeTab) {
+        ProfileMediaTab.POSTS -> userPosts
+        ProfileMediaTab.VIDEOS -> videoPosts
+        ProfileMediaTab.TAGGED -> taggedPosts
+        ProfileMediaTab.SAVED -> savedPosts
+    }
+
     val isProgressiveLoading = !isCurrentUser && profileStage is ProgressiveState.Loading && profileStage.cached == null
     val isProgressiveError = !isCurrentUser && profileStage is ProgressiveState.Error && profileStage.cached == null
+    val gridColumnCount = user.customization.gridColumns.columns
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .background(tokens.background)
-            .bableCosmicBackdrop(
-                primaryTint = user.being.bodyColor,
-                secondaryTint = tokens.primary,
-                alphaScale = 0.85f,
-            )
-            .statusBarsPadding()
-            .testTag(if (isCurrentUser) "my_being_screen" else "profile_${user.id}"),
-        contentPadding = PaddingValues(bottom = 28.dp),
-    ) {
-        // Minimal Top Header
-        item(key = "profile_topbar") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                if (onBack != null) {
-                    BableIconCircleButton(
-                        icon = BableIconType.BACK,
-                        contentDescription = "Back",
-                        onClick = onBack,
-                    )
-                } else {
-                    Text(
-                        text = "@${user.username}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = tokens.textPrimary,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    BableIconCircleButton(
-                        icon = BableIconType.SHARE,
-                        contentDescription = "Share profile",
-                        onClick = {
-                            shareTextViaAndroid(
-                                context = context,
-                                title = "Share Bable Being",
-                                text = "Sync with ${user.displayName} (@${user.username}) on Bable — ${user.bio}",
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(tokens.background)
+                .bableCosmicBackdrop(
+                    primaryTint = atmospherePrimary,
+                    secondaryTint = atmosphereSecondary,
+                    alphaScale = user.customization.backgroundStyle.alphaScale,
+                )
+                .statusBarsPadding()
+                .testTag(if (isCurrentUser) "my_being_screen" else "profile_${user.id}"),
+            contentPadding = PaddingValues(bottom = 32.dp),
+        ) {
+            // 0. Minimal Top Bar (@username on left or Back, actions on right)
+            item(key = "profile_topbar") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    if (onBack != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            BableIconCircleButton(
+                                icon = BableIconType.BACK,
+                                contentDescription = "Back",
+                                onClick = onBack,
                             )
+                            Text(
+                                text = "@${user.username}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (user.isVerifiedBeing) VerifiedBeingDot()
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(start = 8.dp),
+                        ) {
+                            Text(
+                                text = "@${user.username}",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = tokens.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (user.isVerifiedBeing) VerifiedBeingDot()
+                            if (user.privacy.isPrivateAccount) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(BableRadii.pill))
+                                        .background(tokens.surfaceElevated)
+                                        .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.pill))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = "Private",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isCurrentUser) {
+                            BableIconCircleButton(
+                                icon = BableIconType.CREATE,
+                                contentDescription = "Create highlight",
+                                onClick = { showCreateHighlight = true },
+                                modifier = Modifier.testTag("top_create_highlight_button"),
+                            )
+                            BableIconCircleButton(
+                                icon = BableIconType.SETTINGS,
+                                contentDescription = "Settings",
+                                onClick = onOpenSettings,
+                                modifier = Modifier.testTag("open_settings_button"),
+                            )
+                        } else {
+                            BableIconCircleButton(
+                                icon = BableIconType.SHARE,
+                                contentDescription = "Share profile",
+                                onClick = {
+                                    shareTextViaAndroid(
+                                        context = context,
+                                        title = "Share Bable Being",
+                                        text = "Sync with ${user.displayName} (@${user.username}) on Bable — ${user.bio}",
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1. TOP PROFILE SECTION: Profile picture on left + Posts / Followers / Following stats on right
+            item(key = "profile_top_row") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    ProfileAvatarMediaView(
+                        being = user.being,
+                        avatarMedia = user.avatarMedia,
+                        size = 88.dp,
+                        accentColor = effectiveAccent,
+                        showOnlineDot = user.isOnline,
+                        personalAtmosphere = true,
+                        enableVideoPlayback = true,
+                        allowVideoAutoplay = user.privacy.allowProfileVideoAutoplay,
+                        contentDescription = "${user.displayName} profile avatar",
+                        onClick = {
+                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (isCurrentUser) showAvatarQuickSheet = true
                         },
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = avatarMorphScale
+                                scaleY = avatarMorphScale
+                            }
+                            .testTag("profile_avatar_hero"),
                     )
-                    if (isCurrentUser) {
-                        BableIconCircleButton(
-                            icon = BableIconType.SETTINGS,
-                            contentDescription = "Settings",
-                            onClick = onOpenSettings,
-                            modifier = Modifier.testTag("open_settings_button"),
+
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ProfileStatColumn(
+                            value = formatCompactCount(userPosts.size.coerceAtLeast(user.postsCount)),
+                            label = "Posts",
+                        )
+                        ProfileStatColumn(
+                            value = formatCompactCount(user.followersCount),
+                            label = "Followers",
+                        )
+                        ProfileStatColumn(
+                            value = formatCompactCount(user.followingCount),
+                            label = "Following",
                         )
                     }
                 }
             }
-        }
 
-        // Stage 1/2: Immediate Digital Being Identity Header (morphs smoothly from tapped user)
-        item(key = "profile_identity") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                DigitalBeingAvatar(
-                    being = user.being,
-                    size = 104.dp,
-                    showOnlineDot = user.isOnline,
-                    animateFloat = true,
-                    interactiveBounce = true,
-                    personalAtmosphere = true,
-                    contentDescription = "${user.displayName} Digital Being",
-                    onClick = {
-                        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    },
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = avatarMorphScale
-                        scaleY = avatarMorphScale
-                    },
-                )
-
-                Spacer(Modifier.height(10.dp))
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(BableRadii.pill))
-                        .background(tokens.surfaceElevated)
-                        .bableLuminousEdge(
-                            cornerRadius = BableRadii.pill,
-                            active = true,
-                            accentColor = user.being.bodyColor,
-                        )
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = user.being.moodLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.primary,
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = user.displayName,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = tokens.textPrimary,
-                    )
-                    if (user.isVerifiedBeing) VerifiedBeingDot()
-                }
-
-                Text(
-                    text = "@${user.username}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.textSecondary,
-                )
-
-                Spacer(Modifier.height(12.dp))
-
-                // Stage 3 -> Stage 5: Progressive details (Bio, Relationship, Stats)
+            // 2. BELOW STATS ROW: Display Name, Pronouns, Mood, Bio, Relationship Status, Website
+            item(key = "profile_bio_section") {
                 AnimatedContent(
                     targetState = Pair(isProgressiveLoading, isProgressiveError),
                     transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
@@ -288,68 +369,166 @@ fun ProfileScreen(
                             onRetry = onRetry,
                         )
                         else -> Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            // Display Name + Optional Pronouns + Optional Mood Pill
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = user.displayName,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = tokens.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val showPronouns = user.pronouns.isNotBlank() && (isCurrentUser || user.privacy.showPronounsPublicly)
+                                if (showPronouns) {
+                                    Text(
+                                        text = user.pronouns,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = tokens.textSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (user.customization.showMoodChip && user.being.moodLabel.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(BableRadii.pill))
+                                            .background(tokens.surfaceElevated)
+                                            .bableLuminousEdge(
+                                                cornerRadius = BableRadii.pill,
+                                                active = true,
+                                                accentColor = effectiveAccent,
+                                            )
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(
+                                            text = user.being.moodLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = effectiveAccent,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Bio with preserved line breaks
                             if (user.bio.isNotBlank()) {
                                 Text(
                                     text = user.bio,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = tokens.textPrimary,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp),
                                 )
                             }
 
-                            Spacer(Modifier.height(12.dp))
-                            RelationshipPill(
-                                relationship = user.relationship,
-                                isOwner = isCurrentUser,
-                                onLinkedUserClick = onOpenProfile,
-                            )
+                            // Relationship Status (if enabled/visible)
+                            if (user.relationship.isPublic || isCurrentUser) {
+                                Spacer(Modifier.height(2.dp))
+                                RelationshipPill(
+                                    relationship = user.relationship,
+                                    isOwner = isCurrentUser,
+                                    onLinkedUserClick = onOpenProfile,
+                                )
+                            }
 
-                            Spacer(Modifier.height(18.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(BableRadii.lg))
-                                    .background(tokens.surface)
-                                    .bableLuminousEdge(cornerRadius = BableRadii.lg)
-                                    .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
-                                    .padding(vertical = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                            ) {
-                                ProfileStatItem(label = "Posts", value = formatCompactCount(userPosts.size.coerceAtLeast(user.postsCount)))
-                                ProfileStatItem(label = "Followers", value = formatCompactCount(user.followersCount))
-                                ProfileStatItem(label = "Following", value = formatCompactCount(user.followingCount))
+                            // Website / External Link (if added & visible)
+                            val showWebsite = user.website.isNotBlank() && (isCurrentUser || user.privacy.showWebsitePublicly)
+                            if (showWebsite) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(BableRadii.sm))
+                                        .clickable {
+                                            val normalized = ProfileMediaProcessor.normalizeWebsiteUrl(user.website)
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                                            }
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    BableDimensionalIcon(
+                                        type = BableIconType.SPARKLE,
+                                        size = 13.dp,
+                                        selected = true,
+                                        accentColor = effectiveAccent,
+                                    )
+                                    Text(
+                                        text = ProfileMediaProcessor.displayWebsiteLabel(user.website),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                        color = effectiveAccent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
 
-                // Primary Action Buttons
-                Spacer(Modifier.height(16.dp))
+            // 3. BELOW BIO: Edit Profile / Share Profile / Additional Action Buttons
+            item(key = "profile_action_buttons") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (isCurrentUser) {
                         BablePillButton(
-                            text = "Customize Being",
+                            text = "Edit Profile",
                             filled = true,
-                            onClick = { showCustomizer = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("customize_being_button"),
-                        )
-                        BablePillButton(
-                            text = "Edit & Status",
-                            filled = false,
-                            onClick = { showEditSheet = true },
+                            onClick = onOpenEditBeing,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("edit_profile_button"),
                         )
+                        BablePillButton(
+                            text = "Share Profile",
+                            filled = false,
+                            onClick = {
+                                shareTextViaAndroid(
+                                    context = context,
+                                    title = "Share Bable Being",
+                                    text = "Sync with ${user.displayName} (@${user.username}) on Bable — ${user.bio}",
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("share_profile_button"),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .bableInteractiveLight(
+                                    glowColor = effectiveAccent,
+                                    pressedScale = 0.92f,
+                                    restingGlowAlpha = 0.12f,
+                                    spread = 8.dp,
+                                )
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(tokens.surfaceElevated)
+                                .bableLuminousEdge(22.dp, active = true, accentColor = effectiveAccent)
+                                .border(1.dp, tokens.borderSubtle, CircleShape)
+                                .clickable { showCustomizer = true }
+                                .testTag("customize_being_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BableDimensionalIcon(
+                                type = BableIconType.SPARKLE,
+                                size = 19.dp,
+                                selected = true,
+                                accentColor = effectiveAccent,
+                                contentDescription = "Customize 3D Digital Being",
+                            )
+                        }
                     } else {
                         BablePillButton(
                             text = if (user.isFollowing) "Synced ▾" else "Sync",
@@ -372,96 +551,310 @@ fun ProfileScreen(
                     }
                 }
             }
-        }
 
-        // Segmented Posts / Saved Collections Tabs
-        item(key = "profile_tabs") {
-            Column(modifier = Modifier.padding(top = 14.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    ProfileTabPill(
-                        label = "Moments (${userPosts.size})",
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (isCurrentUser) {
-                        ProfileTabPill(
-                            label = "Saved (${savedPosts.size})",
-                            selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("saved_collections_tab"),
-                        )
-                    }
-                }
-                HorizontalDivider(
-                    thickness = 0.8.dp,
-                    color = tokens.borderSubtle,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 10.dp),
-                )
-            }
-        }
+            // 4. BELOW BUTTONS: Story Highlights Strip
+            if (user.customization.showHighlightsRow && (isCurrentUser || user.highlights.isNotEmpty())) {
+                item(key = "profile_highlights_row") {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .testTag("profile_highlights_strip"),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (isCurrentUser) {
+                            item(key = "new_highlight_tile") {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .bablePressScale(0.94f)
+                                        .clickable { showCreateHighlight = true }
+                                        .testTag("add_highlight_button"),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(tokens.surfaceElevated)
+                                            .border(1.3.dp, tokens.border, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "+",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = effectiveAccent,
+                                        )
+                                    }
+                                    Text(
+                                        text = "New",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.textSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
 
-        // Posts Grid (Skeleton during progressive load -> smooth grid)
-        if (isProgressiveLoading) {
-            item(key = "profile_grid_skeleton") {
-                ProfileGridSkeleton()
-            }
-        } else if (displayedPosts.isEmpty()) {
-            item(key = "profile_empty_posts") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 40.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (selectedTab == 1) "Saved moments will appear in your collection." else "No moments shared yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textSecondary,
-                    )
-                }
-            }
-        } else {
-            val rows = displayedPosts.chunked(2)
-            items(rows.size, key = { "grid_row_$it" }) { idx ->
-                val pair = rows[idx]
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    pair.forEach { post ->
-                        val media = post.mediaItems.firstOrNull()
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .bablePressScale(0.96f)
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(BableRadii.md))
-                                .background(tokens.surfaceElevated)
-                                .clickable { onOpenPost(post) },
-                        ) {
-                            if (media != null) {
-                                BableMediaView(
-                                    media = media,
-                                    textTitle = post.textCardTitle,
-                                    filterTag = post.filterTag,
-                                    contentDescription = post.caption,
-                                    modifier = Modifier.fillMaxSize(),
+                        items(user.highlights, key = { it.id }) { highlight ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .bablePressScale(0.94f)
+                                    .clickable { viewingHighlight = highlight }
+                                    .testTag("highlight_${highlight.id}"),
+                            ) {
+                                HighlightCoverCircle(
+                                    highlight = highlight,
+                                    size = 64.dp,
+                                )
+                                Text(
+                                    text = highlight.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
                     }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
+            }
+
+            // 5. MEDIA NAVIGATION TABS (Posts / Videos / Tagged / Saved)
+            item(key = "profile_media_tabs") {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        availableTabs.forEachIndexed { idx, tab ->
+                            val selected = idx == selectedTabIndex
+                            val count = when (tab) {
+                                ProfileMediaTab.POSTS -> userPosts.size
+                                ProfileMediaTab.VIDEOS -> videoPosts.size
+                                ProfileMediaTab.TAGGED -> taggedPosts.size
+                                ProfileMediaTab.SAVED -> savedPosts.size
+                            }
+                            ProfileMediaTabButton(
+                                label = tab.label,
+                                count = count,
+                                selected = selected,
+                                accentColor = effectiveAccent,
+                                onClick = { selectedTabIndex = idx },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_tab_${tab.name.lowercase()}"),
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        thickness = 0.8.dp,
+                        color = tokens.borderSubtle,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                    )
+                }
+            }
+
+            // 6. CONTENT GRID (3-Column Classic or 2-Column Editorial with smooth badges & progressive skeletons)
+            if (isProgressiveLoading) {
+                item(key = "profile_grid_skeleton") {
+                    ProfileGridSkeleton()
+                }
+            } else if (displayedPosts.isEmpty()) {
+                item(key = "profile_empty_posts") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 44.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BableDimensionalIcon(
+                                type = when (activeTab) {
+                                    ProfileMediaTab.VIDEOS -> BableIconType.PLAY
+                                    ProfileMediaTab.SAVED -> BableIconType.SAVE
+                                    else -> BableIconType.SPARKLE
+                                },
+                                size = 28.dp,
+                                selected = false,
+                            )
+                            Text(
+                                text = when (activeTab) {
+                                    ProfileMediaTab.POSTS -> "No moments shared yet."
+                                    ProfileMediaTab.VIDEOS -> "No video moments yet."
+                                    ProfileMediaTab.TAGGED -> "Moments you're tagged in will appear here."
+                                    ProfileMediaTab.SAVED -> "Saved moments will appear in your private collection."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textSecondary,
+                            )
+                        }
+                    }
+                }
+            } else {
+                val rows = displayedPosts.chunked(gridColumnCount)
+                val gridGap = if (gridColumnCount == 3) 3.dp else 10.dp
+                val gridHorizontalPad = if (gridColumnCount == 3) 4.dp else 16.dp
+                val tileRadius = if (gridColumnCount == 3) 8.dp else BableRadii.md
+
+                items(rows.size, key = { "grid_${activeTab.name}_row_$it" }) { idx ->
+                    val rowItems = rows[idx]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = gridHorizontalPad, vertical = gridGap / 2f),
+                        horizontalArrangement = Arrangement.spacedBy(gridGap),
+                    ) {
+                        rowItems.forEach { post ->
+                            val media = post.mediaItems.firstOrNull()
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .bablePressScale(0.96f)
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(tileRadius))
+                                    .background(tokens.surfaceElevated)
+                                    .clickable { onOpenPost(post) },
+                            ) {
+                                if (media != null) {
+                                    BableMediaView(
+                                        media = media,
+                                        textTitle = post.textCardTitle,
+                                        filterTag = post.filterTag,
+                                        contentDescription = post.caption,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+
+                                // Subtle media type badge (Video duration or Carousel indicator)
+                                if (post.type == PostType.VIDEO) {
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .clip(RoundedCornerShape(BableRadii.pill))
+                                            .background(Color.Black.copy(alpha = 0.54f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = "▶ ${post.videoDurationLabel ?: "Video"}",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                } else if (post.type == PostType.CAROUSEL && post.mediaItems.size > 1) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .clip(RoundedCornerShape(BableRadii.pill))
+                                            .background(Color.Black.copy(alpha = 0.54f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = "1/${post.mediaItems.size}",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        repeat(gridColumnCount - rowItems.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full-Screen Story Highlight Viewer Overlay
+        viewingHighlight?.let { activeHighlight ->
+            HighlightViewerOverlay(
+                highlight = activeHighlight,
+                isOwner = isCurrentUser,
+                onEdit = {
+                    viewingHighlight = null
+                    editingHighlight = activeHighlight
+                },
+                onClose = { viewingHighlight = null },
+            )
+        }
+    }
+
+    // Quick Avatar Actions Bottom Sheet (when owner taps their circular profile avatar)
+    if (showAvatarQuickSheet && isCurrentUser) {
+        ModalBottomSheet(
+            onDismissRequest = { showAvatarQuickSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = tokens.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ProfileAvatarMediaView(
+                    being = user.being,
+                    avatarMedia = user.avatarMedia,
+                    size = 96.dp,
+                    accentColor = effectiveAccent,
+                    personalAtmosphere = true,
+                    enableVideoPlayback = true,
+                    allowVideoAutoplay = user.privacy.allowProfileVideoAutoplay,
+                )
+                Text(
+                    text = "Profile Visual",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.textPrimary,
+                )
+                Text(
+                    text = if (user.avatarMedia.activeVideoEnabled) {
+                        "10-second muted profile video active"
+                    } else if (user.avatarMedia.hasCustomPhoto) {
+                        "Custom circular profile photo active"
+                    } else {
+                        "3D Digital Being active"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary,
+                )
+                Spacer(Modifier.height(4.dp))
+                BablePillButton(
+                    text = "Change Photo or 10s Video",
+                    filled = true,
+                    onClick = {
+                        showAvatarQuickSheet = false
+                        onOpenEditBeing()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                BablePillButton(
+                    text = "Customize 3D Digital Being",
+                    filled = false,
+                    onClick = {
+                        showAvatarQuickSheet = false
+                        showCustomizer = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -520,6 +913,7 @@ fun ProfileScreen(
         }
     }
 
+    // 3D Digital Being Customizer Sheet
     if (showCustomizer && isCurrentUser) {
         BeingCustomizerSheet(
             initialConfig = user.being,
@@ -531,20 +925,26 @@ fun ProfileScreen(
         )
     }
 
-    if (showEditSheet && isCurrentUser) {
-        EditProfileAndRelationshipSheet(
-            user = user,
-            otherUsers = allUsers.values.filter { it.id != user.id },
-            onDismiss = { showEditSheet = false },
-            onSaveProfile = onUpdateProfile,
-            onSaveRelationship = onUpdateRelationship,
-            onRequestMutualLink = onRequestMutualLink,
+    // Story Highlight Create / Edit Sheet
+    if ((showCreateHighlight || editingHighlight != null) && isCurrentUser) {
+        HighlightEditorSheet(
+            existingHighlight = editingHighlight,
+            allHighlights = user.highlights,
+            availableSlides = availableHighlightSlides,
+            availablePosts = userPosts,
+            onDismiss = {
+                showCreateHighlight = false
+                editingHighlight = null
+            },
+            onSave = onSaveHighlight,
+            onDelete = onDeleteHighlight,
+            onReorder = onReorderHighlights,
         )
     }
 }
 
 @Composable
-private fun ProfileStatItem(label: String, value: String) {
+private fun ProfileStatColumn(value: String, label: String) {
     val tokens = BableThemeTokens.colors
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -562,48 +962,63 @@ private fun ProfileStatItem(label: String, value: String) {
 }
 
 @Composable
-private fun ProfileTabPill(
+private fun ProfileMediaTabButton(
     label: String,
+    count: Int,
     selected: Boolean,
+    accentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = BableThemeTokens.colors
-    Box(
+    Column(
         modifier = modifier
             .bableInteractiveLight(
-                glowColor = tokens.primary,
+                glowColor = accentColor,
                 pressedScale = 0.96f,
                 restingGlowAlpha = if (selected) 0.14f else 0f,
-                spread = 10.dp,
+                spread = 8.dp,
             )
-            .clip(RoundedCornerShape(BableRadii.pill))
-            .background(if (selected) tokens.primarySoft else tokens.surface)
-            .bableLuminousEdge(
-                cornerRadius = BableRadii.pill,
-                active = selected,
-                accentColor = tokens.primary,
-            )
-            .border(
-                1.dp,
-                if (selected) tokens.primary else tokens.borderSubtle,
-                RoundedCornerShape(BableRadii.pill),
-            )
+            .clip(RoundedCornerShape(BableRadii.md))
+            .background(if (selected) tokens.primarySoft.copy(alpha = 0.65f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        contentAlignment = Alignment.Center,
+            .padding(vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) tokens.primary else tokens.textSecondary,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) accentColor else tokens.textSecondary,
+                maxLines = 1,
+            )
+            if (count > 0) {
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) accentColor.copy(alpha = 0.85f) else tokens.textTertiary,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(if (selected) 26.dp else 0.dp)
+                .height(2.4.dp)
+                .clip(CircleShape)
+                .background(if (selected) accentColor else Color.Transparent),
         )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BeingCustomizerSheet(
+internal fun BeingCustomizerSheet(
     initialConfig: DigitalBeingConfig,
     onDismiss: () -> Unit,
     onSave: (DigitalBeingConfig) -> Unit,
@@ -645,6 +1060,7 @@ private fun BeingCustomizerSheet(
                 size = 112.dp,
                 animateFloat = true,
                 interactiveBounce = true,
+                personalAtmosphere = true,
             )
 
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -730,224 +1146,6 @@ private fun BeingCustomizerSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("save_being_button"),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EditProfileAndRelationshipSheet(
-    user: UserProfile,
-    otherUsers: List<UserProfile>,
-    onDismiss: () -> Unit,
-    onSaveProfile: (String, String) -> Unit,
-    onSaveRelationship: (RelationshipInfo) -> Unit,
-    onRequestMutualLink: (String, RelationshipStatusType) -> Unit,
-) {
-    val tokens = BableThemeTokens.colors
-    var displayName by remember { mutableStateOf(user.displayName) }
-    var bio by remember { mutableStateOf(user.bio) }
-    var statusType by remember { mutableStateOf(user.relationship.statusType) }
-    var customStatus by remember { mutableStateOf(user.relationship.customStatus) }
-    var isPublic by remember { mutableStateOf(user.relationship.isPublic) }
-    var selectedPartnerId by remember { mutableStateOf(user.relationship.linkedUserId) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = tokens.surface,
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            item {
-                Text(
-                    text = "Edit Profile & Relationship",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = tokens.textPrimary,
-                )
-            }
-            item {
-                ProfileEditInput(label = "Display Name", value = displayName, onValueChange = { displayName = it })
-            }
-            item {
-                ProfileEditInput(label = "Bio", value = bio, onValueChange = { bio = it }, singleLine = false)
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Relationship Status",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = tokens.textPrimary,
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(RelationshipStatusType.entries) { type ->
-                            val active = type == statusType
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(BableRadii.pill))
-                                    .background(if (active) tokens.primarySoft else tokens.surfaceElevated)
-                                    .border(1.dp, if (active) tokens.primary else tokens.borderSubtle, RoundedCornerShape(BableRadii.pill))
-                                    .clickable { statusType = type }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Text(
-                                    text = type.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) tokens.primary else tokens.textSecondary,
-                                )
-                            }
-                        }
-                    }
-
-                    if (statusType == RelationshipStatusType.CUSTOM) {
-                        ProfileEditInput(
-                            label = "Custom Status",
-                            value = customStatus,
-                            onValueChange = { customStatus = it },
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(BableRadii.md))
-                            .background(tokens.surfaceElevated)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Show status on profile",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = tokens.textPrimary,
-                            )
-                            Text(
-                                text = "Private status is never visible to others",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tokens.textSecondary,
-                            )
-                        }
-                        Switch(
-                            checked = isPublic,
-                            onCheckedChange = { isPublic = it },
-                            colors = SwitchDefaults.colors(checkedTrackColor = tokens.primary),
-                        )
-                    }
-
-                    if (statusType in setOf(
-                            RelationshipStatusType.IN_A_RELATIONSHIP,
-                            RelationshipStatusType.ENGAGED,
-                            RelationshipStatusType.MARRIED,
-                        )
-                    ) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Link with a Bable user (mutual confirmation required)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.textSecondary,
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(otherUsers, key = { it.id }) { candidate ->
-                                val picked = selectedPartnerId == candidate.id
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(BableRadii.pill))
-                                        .background(if (picked) tokens.primarySoft else tokens.surfaceElevated)
-                                        .border(1.dp, if (picked) tokens.primary else tokens.borderSubtle, RoundedCornerShape(BableRadii.pill))
-                                        .clickable { selectedPartnerId = candidate.id }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    DigitalBeingAvatar(being = candidate.being, size = 24.dp)
-                                    Text(
-                                        text = "@${candidate.username}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (picked) tokens.primary else tokens.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            item {
-                BablePillButton(
-                    text = "Save Changes",
-                    onClick = {
-                        onSaveProfile(displayName, bio)
-                        val partnerChanged = selectedPartnerId != null && selectedPartnerId != user.relationship.linkedUserId
-                        val shouldLink = statusType in setOf(
-                            RelationshipStatusType.IN_A_RELATIONSHIP,
-                            RelationshipStatusType.ENGAGED,
-                            RelationshipStatusType.MARRIED,
-                        )
-                        if (shouldLink && partnerChanged && selectedPartnerId != null) {
-                            onSaveRelationship(
-                                user.relationship.copy(
-                                    statusType = statusType,
-                                    customStatus = customStatus,
-                                    isPublic = isPublic,
-                                ),
-                            )
-                            onRequestMutualLink(selectedPartnerId!!, statusType)
-                        } else {
-                            onSaveRelationship(
-                                user.relationship.copy(
-                                    statusType = statusType,
-                                    customStatus = customStatus,
-                                    isPublic = isPublic,
-                                    linkedUserId = if (shouldLink) user.relationship.linkedUserId else null,
-                                    linkedUsername = if (shouldLink) user.relationship.linkedUsername else null,
-                                    linkedDisplayName = if (shouldLink) user.relationship.linkedDisplayName else null,
-                                    isMutuallyConfirmed = if (shouldLink) user.relationship.isMutuallyConfirmed else false,
-                                ),
-                            )
-                        }
-                        onDismiss()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProfileEditInput(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    singleLine: Boolean = true,
-) {
-    val tokens = BableThemeTokens.colors
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(text = label, style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(BableRadii.md))
-                .background(tokens.surfaceElevated)
-                .border(1.dp, tokens.border, RoundedCornerShape(BableRadii.md))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = singleLine,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = tokens.textPrimary),
-                cursorBrush = SolidColor(tokens.primary),
-                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

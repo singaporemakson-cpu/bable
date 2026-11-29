@@ -10,6 +10,7 @@ import com.example.data.model.DigitalBeingConfig
 import com.example.data.model.DiscoverCategory
 import com.example.data.model.DraftPost
 import com.example.data.model.FeedPost
+import com.example.data.model.HighlightCoverStyle
 import com.example.data.model.MediaSource
 import com.example.data.model.MessageDeliveryStatus
 import com.example.data.model.MessageType
@@ -18,10 +19,16 @@ import com.example.data.model.NotificationItem
 import com.example.data.model.NotificationType
 import com.example.data.model.PostPrivacy
 import com.example.data.model.PostType
+import com.example.data.model.ProfileAtmosphere
+import com.example.data.model.ProfileAvatarMedia
+import com.example.data.model.ProfileBackgroundStyle
+import com.example.data.model.ProfileCustomization
+import com.example.data.model.ProfilePrivacySettings
 import com.example.data.model.PulseSlide
 import com.example.data.model.PulseStory
 import com.example.data.model.RelationshipInfo
 import com.example.data.model.RelationshipStatusType
+import com.example.data.model.StoryHighlight
 import com.example.data.model.UserProfile
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,7 +64,9 @@ class MockBableRepository :
             id = meId,
             displayName = "Aria Lin",
             username = "aria.sync",
-            bio = "Spatial designer & quiet-light collector. Syncing slow mornings, soft ceramics, and synth sketches.",
+            bio = "Spatial designer & quiet-light collector.\nSyncing slow mornings, soft ceramics, and synth sketches.",
+            pronouns = "she/her",
+            website = "aria.studio",
             being = DigitalBeingConfig(
                 bodyColorHex = 0xFF9C86FA,
                 auraColorHex = 0xFFD9CFFF,
@@ -66,9 +75,87 @@ class MockBableRepository :
                 expression = BeingExpression.HAPPY,
                 moodLabel = "Creating",
             ),
+            customization = ProfileCustomization(
+                atmosphere = ProfileAtmosphere.LAVENDER,
+                backgroundStyle = ProfileBackgroundStyle.SOFT_VEIL,
+            ),
+            highlights = listOf(
+                StoryHighlight(
+                    id = "hl_studio",
+                    title = "Studio",
+                    coverDrawableRes = R.drawable.img_feed_studio_art_1795922972743,
+                    coverStyle = HighlightCoverStyle.CUSTOM_PHOTO,
+                    coverAccentHex = 0xFF9C86FA,
+                    slides = listOf(
+                        PulseSlide(
+                            id = "hls_1",
+                            media = MediaSource.Drawable(R.drawable.img_feed_studio_art_1795922972743),
+                            caption = "Testing soft optical prisms on matte travertine",
+                            timestampLabel = "May 14",
+                            moodTag = "Atelier",
+                        ),
+                        PulseSlide(
+                            id = "hls_2",
+                            media = MediaSource.AmbientCanvas(
+                                startColorHex = 0xFFECE8FF,
+                                endColorHex = 0xFFF7EFF6,
+                                accentText = "Light should feel like a quiet companion, never noise.",
+                            ),
+                            caption = "Design principle #03",
+                            timestampLabel = "May 16",
+                            moodTag = "Notes",
+                        ),
+                    ),
+                ),
+                StoryHighlight(
+                    id = "hl_light",
+                    title = "Quiet Light",
+                    coverStyle = HighlightCoverStyle.SPARKLE,
+                    coverAccentHex = 0xFF81B4F5,
+                    slides = listOf(
+                        PulseSlide(
+                            id = "hls_3",
+                            media = MediaSource.Drawable(R.drawable.img_feed_architecture_1795922968927),
+                            caption = "Morning reflection across the curved pavilion",
+                            timestampLabel = "May 08",
+                            moodTag = "Pavilion",
+                        ),
+                    ),
+                ),
+                StoryHighlight(
+                    id = "hl_sounds",
+                    title = "Soundscapes",
+                    coverStyle = HighlightCoverStyle.WAVE,
+                    coverAccentHex = 0xFF79CBB0,
+                    slides = listOf(
+                        PulseSlide(
+                            id = "hls_4",
+                            media = MediaSource.Drawable(R.drawable.img_feed_music_synth_1795922975222),
+                            caption = "Late-night tape loops with Milo",
+                            timestampLabel = "Apr 29",
+                            moodTag = "94 BPM",
+                        ),
+                    ),
+                ),
+                StoryHighlight(
+                    id = "hl_travels",
+                    title = "Fjords",
+                    coverStyle = HighlightCoverStyle.ORB,
+                    coverAccentHex = 0xFFF29BB3,
+                    slides = listOf(
+                        PulseSlide(
+                            id = "hls_5",
+                            media = MediaSource.Drawable(R.drawable.img_feed_travel_coast_1795922973030),
+                            caption = "Two hours of blue twilight by the water",
+                            timestampLabel = "Apr 12",
+                            moodTag = "North",
+                        ),
+                    ),
+                ),
+            ),
             followersCount = 1284,
             followingCount = 248,
-            postsCount = 4,
+            postsCount = 5,
             isFollowing = false,
             isOnline = true,
             isVerifiedBeing = true,
@@ -257,6 +344,7 @@ class MockBableRepository :
             ),
             category = DiscoverCategory.PHOTOGRAPHY,
             filterTag = "Soft Pearl",
+            taggedUserIds = listOf(meId, "being_hana"),
         ),
         FeedPost(
             id = "post_2",
@@ -285,6 +373,7 @@ class MockBableRepository :
             ),
             category = DiscoverCategory.MUSIC,
             filterTag = "Warm Dusk",
+            taggedUserIds = listOf(meId),
         ),
         FeedPost(
             id = "post_3",
@@ -370,6 +459,39 @@ class MockBableRepository :
             isSaved = false,
             comments = emptyList(),
             category = DiscoverCategory.CULTURE,
+        ),
+        FeedPost(
+            id = "post_7",
+            authorId = meId,
+            type = PostType.VIDEO,
+            mediaItems = listOf(MediaSource.Drawable(R.drawable.img_feed_music_synth_1795922975222)),
+            caption = "Studio reel: blending soft glass reflections with a 9-second twilight synth loop.",
+            videoDurationLabel = "0:09",
+            locationOrVibe = "Atelier · Dusk",
+            timestampLabel = "2d ago",
+            likesCount = 312,
+            isLiked = true,
+            isSaved = false,
+            comments = emptyList(),
+            category = DiscoverCategory.ART,
+            filterTag = "Soft Pearl",
+        ),
+        FeedPost(
+            id = "post_8",
+            authorId = meId,
+            type = PostType.CAROUSEL,
+            mediaItems = listOf(
+                MediaSource.Drawable(R.drawable.img_feed_studio_art_1795922972743),
+                MediaSource.Drawable(R.drawable.img_feed_travel_coast_1795922973030),
+            ),
+            caption = "Two calm studies from this week — optical glass on stone and northern coastal mist.",
+            locationOrVibe = "Light Archive",
+            timestampLabel = "4d ago",
+            likesCount = 278,
+            isLiked = false,
+            isSaved = true,
+            comments = emptyList(),
+            category = DiscoverCategory.PHOTOGRAPHY,
         ),
     )
 
@@ -676,6 +798,70 @@ class MockBableRepository :
         _users.update { map ->
             val current = map[meId] ?: return@update map
             map + (meId to current.copy(being = being))
+        }
+    }
+
+    override suspend fun updateFullProfile(
+        displayName: String,
+        username: String,
+        pronouns: String,
+        bio: String,
+        website: String,
+        avatarMedia: ProfileAvatarMedia,
+        customization: ProfileCustomization,
+        privacy: ProfilePrivacySettings,
+    ) {
+        _users.update { map ->
+            val current = map[meId] ?: return@update map
+            map + (
+                meId to current.copy(
+                    displayName = displayName.trim(),
+                    username = username.trim().lowercase(),
+                    pronouns = pronouns.trim(),
+                    bio = bio.trimEnd(),
+                    website = website.trim(),
+                    avatarMedia = avatarMedia,
+                    customization = customization,
+                    privacy = privacy,
+                )
+                )
+        }
+    }
+
+    override suspend fun updateAvatarMedia(avatarMedia: ProfileAvatarMedia) {
+        _users.update { map ->
+            val current = map[meId] ?: return@update map
+            map + (meId to current.copy(avatarMedia = avatarMedia))
+        }
+    }
+
+    override suspend fun saveHighlight(highlight: StoryHighlight) {
+        _users.update { map ->
+            val current = map[meId] ?: return@update map
+            val existingIdx = current.highlights.indexOfFirst { it.id == highlight.id }
+            val updatedList = if (existingIdx >= 0) {
+                current.highlights.toMutableList().apply { set(existingIdx, highlight) }
+            } else {
+                listOf(highlight) + current.highlights
+            }
+            map + (meId to current.copy(highlights = updatedList))
+        }
+    }
+
+    override suspend fun deleteHighlight(highlightId: String) {
+        _users.update { map ->
+            val current = map[meId] ?: return@update map
+            map + (meId to current.copy(highlights = current.highlights.filterNot { it.id == highlightId }))
+        }
+    }
+
+    override suspend fun reorderHighlights(orderedIds: List<String>) {
+        _users.update { map ->
+            val current = map[meId] ?: return@update map
+            val byId = current.highlights.associateBy { it.id }
+            val reordered = orderedIds.mapNotNull { byId[it] } +
+                current.highlights.filterNot { it.id in orderedIds }
+            map + (meId to current.copy(highlights = reordered))
         }
     }
 

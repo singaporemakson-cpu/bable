@@ -61,13 +61,154 @@ data class RelationshipInfo(
         }
 }
 
+enum class ProfileAtmosphere(
+    val label: String,
+    val subtitle: String,
+    val lightPrimaryHex: Long,
+    val lightSecondaryHex: Long,
+    val darkPrimaryHex: Long,
+    val darkSecondaryHex: Long,
+    val swatchHex: Long,
+) {
+    SOFT_PASTEL(
+        label = "Soft Pastel",
+        subtitle = "Warm pearl & whisper blush",
+        lightPrimaryHex = 0xFFE9D8FD,
+        lightSecondaryHex = 0xFFFADCE8,
+        darkPrimaryHex = 0xFF6B5A9E,
+        darkSecondaryHex = 0xFF8C5A76,
+        swatchHex = 0xFFE6CCF8,
+    ),
+    LAVENDER(
+        label = "Lavender",
+        subtitle = "Signature Bable cosmic veil",
+        lightPrimaryHex = 0xFF9C86FA,
+        lightSecondaryHex = 0xFFD9CFFF,
+        darkPrimaryHex = 0xFF8E79F5,
+        darkSecondaryHex = 0xFF6178C7,
+        swatchHex = 0xFF9C86FA,
+    ),
+    MIDNIGHT(
+        label = "Midnight",
+        subtitle = "Deep indigo & starlight blue",
+        lightPrimaryHex = 0xFF8AA4E6,
+        lightSecondaryHex = 0xFFADB8EE,
+        darkPrimaryHex = 0xFF475B9E,
+        darkSecondaryHex = 0xFF34406E,
+        swatchHex = 0xFF5668A8,
+    ),
+    MINT(
+        label = "Mint",
+        subtitle = "Calm seafoam & frosted jade",
+        lightPrimaryHex = 0xFF79CBB0,
+        lightSecondaryHex = 0xFFC5F2E2,
+        darkPrimaryHex = 0xFF4B9E85,
+        darkSecondaryHex = 0xFF3E6F88,
+        swatchHex = 0xFF79CBB0,
+    ),
+    ROSE(
+        label = "Rose",
+        subtitle = "Soft petal & muted dusk",
+        lightPrimaryHex = 0xFFF29BB3,
+        lightSecondaryHex = 0xFFFFD8E4,
+        darkPrimaryHex = 0xFFB86B84,
+        darkSecondaryHex = 0xFF75559E,
+        swatchHex = 0xFFF29BB3,
+    ),
+    NEUTRAL(
+        label = "Neutral",
+        subtitle = "Minimalist serene stone",
+        lightPrimaryHex = 0xFFD4D0DE,
+        lightSecondaryHex = 0xFFE8E6EE,
+        darkPrimaryHex = 0xFF58556B,
+        darkSecondaryHex = 0xFF3E3C4F,
+        swatchHex = 0xFFAFAAB9,
+    ),
+}
+
+enum class ProfileBackgroundStyle(val label: String, val alphaScale: Float) {
+    CLEAN("Clean", 0.35f),
+    SOFT_VEIL("Soft Veil", 0.78f),
+    COSMIC_MIST("Cosmic Mist", 1.15f),
+}
+
+enum class ProfileGridColumns(val label: String, val columns: Int) {
+    CLASSIC_THREE("3-Column", 3),
+    EDITORIAL_TWO("2-Column", 2),
+}
+
+@Immutable
+data class ProfileAvatarMedia(
+    val photoUri: String? = null,
+    val videoUri: String? = null,
+    val videoCoverUri: String? = null,
+    val videoDurationMs: Long = 0L,
+    val videoTrimStartMs: Long = 0L,
+    val videoTrimEndMs: Long = 0L,
+    val preferVideoAvatar: Boolean = false,
+) {
+    val hasCustomPhoto: Boolean get() = !photoUri.isNullOrBlank()
+    val hasProfileVideo: Boolean get() = !videoUri.isNullOrBlank() && videoDurationMs in 1L..10_000L
+    val activeVideoEnabled: Boolean get() = preferVideoAvatar && hasProfileVideo
+    val fallbackImageUri: String? get() = if (preferVideoAvatar && !videoCoverUri.isNullOrBlank()) videoCoverUri else photoUri ?: videoCoverUri
+}
+
+@Immutable
+data class ProfileCustomization(
+    val atmosphere: ProfileAtmosphere = ProfileAtmosphere.LAVENDER,
+    val backgroundStyle: ProfileBackgroundStyle = ProfileBackgroundStyle.SOFT_VEIL,
+    val accentColorHex: Long? = null,
+    val gridColumns: ProfileGridColumns = ProfileGridColumns.CLASSIC_THREE,
+    val showMoodChip: Boolean = true,
+    val showHighlightsRow: Boolean = true,
+) {
+    val customAccentColor: Color? get() = accentColorHex?.let { Color(it) }
+}
+
+@Immutable
+data class ProfilePrivacySettings(
+    val isPrivateAccount: Boolean = false,
+    val showPronounsPublicly: Boolean = true,
+    val showWebsitePublicly: Boolean = true,
+    val allowProfileVideoAutoplay: Boolean = true,
+    val showTaggedPostsPublicly: Boolean = true,
+)
+
+enum class HighlightCoverStyle(val label: String) {
+    ORB("Orb"),
+    SPARKLE("Sparkle"),
+    HEART("Heart"),
+    PRISM("Prism"),
+    WAVE("Wave"),
+    CUSTOM_PHOTO("Photo"),
+}
+
+@Immutable
+data class StoryHighlight(
+    val id: String,
+    val title: String,
+    val coverPhotoUri: String? = null,
+    @DrawableRes val coverDrawableRes: Int? = null,
+    val coverStyle: HighlightCoverStyle = HighlightCoverStyle.SPARKLE,
+    val coverAccentHex: Long = 0xFF9C86FA,
+    val slides: List<PulseSlide> = emptyList(),
+) {
+    val coverAccentColor: Color get() = Color(coverAccentHex)
+}
+
 @Immutable
 data class UserProfile(
     val id: String,
     val displayName: String,
     val username: String,
     val bio: String,
+    val pronouns: String = "",
+    val website: String = "",
     val being: DigitalBeingConfig,
+    val avatarMedia: ProfileAvatarMedia = ProfileAvatarMedia(),
+    val customization: ProfileCustomization = ProfileCustomization(),
+    val privacy: ProfilePrivacySettings = ProfilePrivacySettings(),
+    val highlights: List<StoryHighlight> = emptyList(),
     val followersCount: Int,
     val followingCount: Int,
     val postsCount: Int,
@@ -142,6 +283,7 @@ data class FeedPost(
     val privacy: PostPrivacy = PostPrivacy.EVERYONE,
     val category: DiscoverCategory = DiscoverCategory.PHOTOGRAPHY,
     val filterTag: String = "Natural",
+    val taggedUserIds: List<String> = emptyList(),
 )
 
 @Immutable

@@ -54,6 +54,7 @@ import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.CreatePostScreen
 import com.example.ui.screens.CreatePulseSheet
 import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.EditBeingScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.NotificationsScreen
@@ -71,6 +72,7 @@ import kotlinx.coroutines.delay
 
 private sealed interface BableDestination {
     data class UserProfile(val userId: String) : BableDestination
+    data object EditBeing : BableDestination
     data class Chat(val conversationId: String) : BableDestination
     data object Notifications : BableDestination
     data object Settings : BableDestination
@@ -287,25 +289,28 @@ fun BableApp(viewModel: BableViewModel) {
                         BableTab.MY_BEING -> {
                             val me = users[currentUserId]
                             if (me != null) {
+                                val mySlides = pulses.filter { it.userId == me.id }.flatMap { it.slides }
                                 ProfileScreen(
                                     user = me,
                                     isCurrentUser = true,
-                                    allUsers = users,
                                     userPosts = posts.filter { it.authorId == me.id },
+                                    taggedPosts = posts.filter { me.id in it.taggedUserIds },
                                     savedPosts = posts.filter { it.isSaved },
+                                    availableHighlightSlides = mySlides,
                                     hapticsEnabled = appPreferences.hapticsEnabled,
                                     listState = myBeingListState,
                                     onOpenSettings = { pushOverlay(BableDestination.Settings) },
+                                    onOpenEditBeing = { pushOverlay(BableDestination.EditBeing) },
                                     onToggleFollow = {},
                                     onMessageUser = {},
                                     onOpenProfile = { uid ->
                                         if (uid != currentUserId) pushOverlay(BableDestination.UserProfile(uid))
                                     },
                                     onOpenPost = { post -> pushOverlay(BableDestination.PostDetail(post.id)) },
-                                    onUpdateProfile = viewModel::updateProfile,
                                     onUpdateBeing = viewModel::updateDigitalBeing,
-                                    onUpdateRelationship = viewModel::updateRelationship,
-                                    onRequestMutualLink = viewModel::requestMutualRelationshipLink,
+                                    onSaveHighlight = viewModel::saveHighlight,
+                                    onDeleteHighlight = viewModel::deleteHighlight,
+                                    onReorderHighlights = viewModel::reorderHighlights,
                                 )
                             }
                         }
@@ -378,17 +383,20 @@ fun BableApp(viewModel: BableViewModel) {
 
                     val profileUser = users[uid]
                     if (profileUser != null) {
+                        val userSlides = pulses.filter { it.userId == profileUser.id }.flatMap { it.slides }
                         ProfileScreen(
                             user = profileUser,
                             isCurrentUser = profileUser.id == currentUserId,
-                            allUsers = users,
                             userPosts = posts.filter { it.authorId == profileUser.id },
+                            taggedPosts = posts.filter { profileUser.id in it.taggedUserIds },
                             savedPosts = posts.filter { it.isSaved },
+                            availableHighlightSlides = userSlides,
                             profileStage = profileStages[uid] ?: ProgressiveState.Loading(),
                             hapticsEnabled = appPreferences.hapticsEnabled,
                             onRetry = { viewModel.loadProfileProgressively(uid, forceRefresh = true) },
                             onBack = { popOverlay() },
                             onOpenSettings = { pushOverlay(BableDestination.Settings) },
+                            onOpenEditBeing = { pushOverlay(BableDestination.EditBeing) },
                             onToggleFollow = { viewModel.toggleFollow(profileUser.id) },
                             onMessageUser = {
                                 viewModel.openOrCreateConversation(profileUser.id) { convId ->
@@ -399,10 +407,29 @@ fun BableApp(viewModel: BableViewModel) {
                                 if (nextUid != profileUser.id) pushOverlay(BableDestination.UserProfile(nextUid))
                             },
                             onOpenPost = { post -> pushOverlay(BableDestination.PostDetail(post.id)) },
-                            onUpdateProfile = viewModel::updateProfile,
                             onUpdateBeing = viewModel::updateDigitalBeing,
-                            onUpdateRelationship = viewModel::updateRelationship,
-                            onRequestMutualLink = viewModel::requestMutualRelationshipLink,
+                            onSaveHighlight = viewModel::saveHighlight,
+                            onDeleteHighlight = viewModel::deleteHighlight,
+                            onReorderHighlights = viewModel::reorderHighlights,
+                        )
+                    }
+                }
+
+                BableDestination.EditBeing -> {
+                    val me = users[currentUserId]
+                    if (me != null) {
+                        val mySlides = pulses.filter { it.userId == me.id }.flatMap { it.slides }
+                        EditBeingScreen(
+                            user = me,
+                            otherUsers = users.values.filter { it.id != me.id },
+                            availableSlides = mySlides,
+                            userPosts = posts.filter { it.authorId == me.id },
+                            onBack = { popOverlay() },
+                            onSaveFullProfile = viewModel::saveFullProfile,
+                            onUpdateBeing = viewModel::updateDigitalBeing,
+                            onSaveHighlight = viewModel::saveHighlight,
+                            onDeleteHighlight = viewModel::deleteHighlight,
+                            onReorderHighlights = viewModel::reorderHighlights,
                         )
                     }
                 }

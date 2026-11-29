@@ -12,9 +12,13 @@ import com.example.data.model.MediaSource
 import com.example.data.model.NotificationItem
 import com.example.data.model.PostPrivacy
 import com.example.data.model.PostType
+import com.example.data.model.ProfileAvatarMedia
+import com.example.data.model.ProfileCustomization
+import com.example.data.model.ProfilePrivacySettings
 import com.example.data.model.PulseStory
 import com.example.data.model.RelationshipInfo
 import com.example.data.model.RelationshipStatusType
+import com.example.data.model.StoryHighlight
 import com.example.data.model.UserProfile
 import com.example.data.network.ConnectivityBannerState
 import com.example.data.network.NetworkSimulationProfile
@@ -422,6 +426,68 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             profileService.updateCurrentUserBeing(config)
             showBanner("Digital Being synced")
+        }
+    }
+
+    fun saveFullProfile(
+        displayName: String,
+        username: String,
+        pronouns: String,
+        bio: String,
+        website: String,
+        avatarMedia: ProfileAvatarMedia,
+        customization: ProfileCustomization,
+        privacy: ProfilePrivacySettings,
+        relationship: RelationshipInfo,
+        pendingMutualPartnerId: String?,
+        pendingMutualStatus: RelationshipStatusType?,
+    ) {
+        viewModelScope.launch {
+            profileService.updateFullProfile(
+                displayName = displayName,
+                username = username,
+                pronouns = pronouns,
+                bio = bio,
+                website = website,
+                avatarMedia = avatarMedia,
+                customization = customization,
+                privacy = privacy,
+            )
+            relationshipService.updateRelationship(relationship)
+            if (pendingMutualPartnerId != null && pendingMutualStatus != null) {
+                relationshipService.requestMutualLink(pendingMutualPartnerId, pendingMutualStatus)
+                showBanner("Profile saved · Mutual confirmation sent")
+            } else {
+                showBanner("Profile synced ✨")
+            }
+        }
+    }
+
+    fun updateAvatarMedia(avatarMedia: ProfileAvatarMedia, feedbackMessage: String = "Profile avatar updated") {
+        viewModelScope.launch {
+            profileService.updateAvatarMedia(avatarMedia)
+            showBanner(feedbackMessage)
+        }
+    }
+
+    fun saveHighlight(highlight: StoryHighlight) {
+        viewModelScope.launch {
+            profileService.saveHighlight(highlight)
+            showBanner("Highlight \"${highlight.title}\" saved")
+        }
+    }
+
+    fun deleteHighlight(highlightId: String) {
+        viewModelScope.launch {
+            profileService.deleteHighlight(highlightId)
+            showBanner("Highlight removed")
+        }
+    }
+
+    fun reorderHighlights(orderedIds: List<String>) {
+        viewModelScope.launch {
+            profileService.reorderHighlights(orderedIds)
+            showBanner("Highlights order updated")
         }
     }
 
