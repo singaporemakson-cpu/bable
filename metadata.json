@@ -1,0 +1,6 @@
+{
+  "name": "Bable",
+  "description": "Bable — Sync your life. A futuristic, minimalistic social network built around digital beings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

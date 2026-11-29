@@ -1,0 +1,827 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.ChatMessage
+import com.example.data.model.Conversation
+import com.example.data.model.MessageType
+import com.example.data.model.UserProfile
+import com.example.ui.components.BableIconCircleButton
+import com.example.ui.components.BableMediaView
+import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.icons.BableDimensionalIcon
+import com.example.ui.icons.BableIconType
+import com.example.ui.theme.BableRadii
+import com.example.ui.theme.BableThemeTokens
+import kotlinx.coroutines.delay
+
+@Composable
+fun MessagesScreen(
+    currentUserId: String,
+    users: Map<String, UserProfile>,
+    conversations: List<Conversation>,
+    onOpenConversation: (String) -> Unit,
+    onStartConversationWithUser: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = BableThemeTokens.colors
+    var searchQuery by remember { mutableStateOf("") }
+
+    val activeBeings = remember(users, currentUserId) {
+        users.values.filter { it.id != currentUserId && it.isOnline }
+    }
+
+    val filteredConversations = remember(conversations, users, searchQuery) {
+        conversations.filter { conv ->
+            val participant = users[conv.participantId]
+            searchQuery.isBlank() ||
+                (participant?.displayName?.contains(searchQuery, ignoreCase = true) == true) ||
+                (participant?.username?.contains(searchQuery, ignoreCase = true) == true) ||
+                (conv.lastMessage?.text?.contains(searchQuery, ignoreCase = true) == true)
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(tokens.background)
+            .statusBarsPadding()
+            .testTag("messages_screen"),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        item(key = "messages_header") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Messages",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = tokens.textPrimary,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.pill))
+                        .background(tokens.surface)
+                        .border(1.dp, tokens.border, RoundedCornerShape(BableRadii.pill))
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    BableDimensionalIcon(type = BableIconType.SEARCH, size = 18.dp, selected = searchQuery.isNotEmpty())
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = tokens.textPrimary),
+                        cursorBrush = SolidColor(tokens.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("messages_search_input"),
+                        decorationBox = { inner ->
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Search conversations…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.textTertiary,
+                                )
+                            }
+                            inner()
+                        },
+                    )
+                }
+            }
+        }
+
+        // Active Online Beings strip
+        if (activeBeings.isNotEmpty()) {
+            item(key = "online_beings") {
+                Column(modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
+                    Text(
+                        text = "Synced Now",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tokens.textSecondary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        items(activeBeings, key = { it.id }) { beingUser ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .width(66.dp)
+                                    .clickable { onStartConversationWithUser(beingUser.id) },
+                            ) {
+                                DigitalBeingAvatar(
+                                    being = beingUser.being,
+                                    size = 52.dp,
+                                    showOnlineDot = true,
+                                    animateFloat = true,
+                                    contentDescription = beingUser.displayName,
+                                )
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    text = beingUser.displayName.substringBefore(" "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        items(filteredConversations, key = { it.id }) { conv ->
+            val participant = users[conv.participantId] ?: return@items
+            val last = conv.lastMessage
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("conversation_${conv.id}")
+                    .clickable { onOpenConversation(conv.id) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DigitalBeingAvatar(
+                    being = participant.being,
+                    size = 52.dp,
+                    showOnlineDot = participant.isOnline,
+                    contentDescription = participant.displayName,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = participant.displayName,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = if (conv.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold,
+                            ),
+                            color = tokens.textPrimary,
+                        )
+                        Text(
+                            text = last?.timestampLabel ?: "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (conv.unreadCount > 0) tokens.primary else tokens.textTertiary,
+                        )
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = when {
+                                conv.isTyping -> "typing…"
+                                last == null -> "Say hello to ${participant.displayName.substringBefore(" ")}"
+                                last.type == MessageType.VOICE -> "Voice note · 0:${last.voiceDurationSec.toString().padStart(2, '0')}"
+                                last.type == MessageType.IMAGE -> "Sent a photo"
+                                else -> last.text
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (conv.isTyping) tokens.primary else tokens.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (conv.unreadCount > 0) {
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = conv.unreadCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.onPrimary,
+                                )
+                            }
+                        } else if (conv.isMuted) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Muted",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textTertiary,
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(
+                thickness = 0.6.dp,
+                color = tokens.borderSubtle,
+                modifier = Modifier.padding(start = 80.dp, end = 16.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatDetailScreen(
+    currentUserId: String,
+    conversation: Conversation,
+    participant: UserProfile,
+    onBack: () -> Unit,
+    onOpenProfile: (String) -> Unit,
+    onSendText: (String) -> Unit,
+    onSendMedia: (String) -> Unit,
+    onSendVoice: (Int) -> Unit,
+    onReactMessage: (String, String?) -> Unit,
+    onToggleMute: () -> Unit,
+    onClearChat: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+
+    val tokens = BableThemeTokens.colors
+    var inputText by remember { mutableStateOf("") }
+    var isRecordingVoice by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableIntStateOf(0) }
+    var reactTargetMessageId by remember { mutableStateOf<String?>(null) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    val mediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) onSendMedia(uri.toString())
+    }
+
+    LaunchedEffect(isRecordingVoice) {
+        if (isRecordingVoice) {
+            recordingSeconds = 0
+            while (isRecordingVoice) {
+                delay(1000)
+                recordingSeconds += 1
+            }
+        }
+    }
+
+    LaunchedEffect(conversation.messages.size, conversation.isTyping) {
+        if (conversation.messages.isNotEmpty()) {
+            listState.animateScrollToItem(conversation.messages.size - 1)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tokens.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .testTag("chat_detail_screen"),
+    ) {
+        // Top Chat Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(tokens.surface)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BableIconCircleButton(
+                icon = BableIconType.BACK,
+                contentDescription = "Back",
+                onClick = onBack,
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onOpenProfile(participant.id) }
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DigitalBeingAvatar(
+                    being = participant.being,
+                    size = 40.dp,
+                    showOnlineDot = participant.isOnline,
+                )
+                Column {
+                    Text(
+                        text = participant.displayName,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.textPrimary,
+                    )
+                    Text(
+                        text = when {
+                            conversation.isTyping -> "Typing…"
+                            participant.isOnline -> "Active now · ${participant.being.moodLabel}"
+                            else -> "@${participant.username}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (participant.isOnline || conversation.isTyping) tokens.accentMint else tokens.textTertiary,
+                    )
+                }
+            }
+            BableIconCircleButton(
+                icon = BableIconType.MORE_OPTIONS,
+                contentDescription = "Conversation settings",
+                onClick = { showSettingsSheet = true },
+            )
+        }
+        HorizontalDivider(thickness = 0.8.dp, color = tokens.borderSubtle)
+
+        // Messages List
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(conversation.messages, key = { it.id }) { msg ->
+                val isMe = msg.senderId == currentUserId
+                MessageBubbleRow(
+                    message = msg,
+                    isMe = isMe,
+                    onTapBubble = {
+                        reactTargetMessageId = if (reactTargetMessageId == msg.id) null else msg.id
+                    },
+                    showReactionPicker = reactTargetMessageId == msg.id,
+                    onSelectReaction = { emoji ->
+                        onReactMessage(msg.id, emoji)
+                        reactTargetMessageId = null
+                    },
+                )
+            }
+
+            if (conversation.isTyping) {
+                item(key = "typing_indicator") {
+                    TypingIndicatorBubble()
+                }
+            }
+        }
+
+        // Composer Bar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(tokens.surface)
+                .border(width = 0.8.dp, color = tokens.borderSubtle)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            AnimatedVisibility(visible = isRecordingVoice) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(BableRadii.pill))
+                        .background(tokens.accentRoseSoft)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Recording voice note · 0:${recordingSeconds.toString().padStart(2, '0')}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tokens.accentRose,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tokens.textSecondary,
+                            modifier = Modifier.clickable { isRecordingVoice = false },
+                        )
+                        Text(
+                            text = "Send",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = tokens.primary,
+                            modifier = Modifier.clickable {
+                                onSendVoice(recordingSeconds.coerceAtLeast(3))
+                                isRecordingVoice = false
+                            },
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(tokens.surfaceElevated)
+                        .clickable {
+                            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BableDimensionalIcon(
+                        type = BableIconType.CAMERA,
+                        size = 19.dp,
+                        contentDescription = "Attach photo",
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(BableRadii.pill))
+                        .background(tokens.surfaceElevated)
+                        .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.pill))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    BasicTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = tokens.textPrimary),
+                        cursorBrush = SolidColor(tokens.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_message_input"),
+                        decorationBox = { inner ->
+                            if (inputText.isEmpty()) {
+                                Text(
+                                    text = "Message ${participant.displayName.substringBefore(" ")}…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.textTertiary,
+                                )
+                            }
+                            inner()
+                        },
+                    )
+                }
+
+                if (inputText.isBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(if (isRecordingVoice) tokens.accentRose else tokens.surfaceElevated)
+                            .clickable { isRecordingVoice = !isRecordingVoice },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BableDimensionalIcon(
+                            type = BableIconType.MIC,
+                            size = 19.dp,
+                            selected = isRecordingVoice,
+                            accentColor = if (isRecordingVoice) tokens.onPrimary else tokens.primary,
+                            contentDescription = "Voice message",
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .testTag("chat_send_button")
+                            .clip(CircleShape)
+                            .background(tokens.primary)
+                            .clickable {
+                                onSendText(inputText)
+                                inputText = ""
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BableDimensionalIcon(
+                            type = BableIconType.SEND,
+                            size = 18.dp,
+                            selected = true,
+                            accentColor = tokens.onPrimary,
+                            contentDescription = "Send message",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSettingsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = tokens.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Conversation Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = tokens.textPrimary,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.md))
+                        .clickable {
+                            onOpenProfile(participant.id)
+                            showSettingsSheet = false
+                        }
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BableDimensionalIcon(type = BableIconType.MY_BEING, size = 20.dp, selected = true)
+                    Text("View Digital Being profile", style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.md))
+                        .clickable {
+                            onToggleMute()
+                            showSettingsSheet = false
+                        }
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BableDimensionalIcon(type = BableIconType.NOTIFICATIONS, size = 20.dp, selected = conversation.isMuted)
+                    Text(
+                        text = if (conversation.isMuted) "Unmute notifications" else "Mute notifications",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = tokens.textPrimary,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.md))
+                        .clickable {
+                            onClearChat()
+                            showSettingsSheet = false
+                        }
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BableDimensionalIcon(type = BableIconType.CLOSE, size = 20.dp, accentColor = tokens.accentRose)
+                    Text("Clear conversation", style = MaterialTheme.typography.bodyLarge, color = tokens.accentRose)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageBubbleRow(
+    message: ChatMessage,
+    isMe: Boolean,
+    showReactionPicker: Boolean,
+    onTapBubble: () -> Unit,
+    onSelectReaction: (String) -> Unit,
+) {
+    val tokens = BableThemeTokens.colors
+    var playingVoice by remember(message.id) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
+    ) {
+        AnimatedVisibility(visible = showReactionPicker) {
+            Row(
+                modifier = Modifier
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(BableRadii.pill))
+                    .background(tokens.surfaceElevated)
+                    .border(1.dp, tokens.border, RoundedCornerShape(BableRadii.pill))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("🤍", "✨", "😊", "🌿", "👏").forEach { emoji ->
+                    Text(
+                        text = emoji,
+                        fontSize = 18.sp,
+                        modifier = Modifier
+                            .clickable { onSelectReaction(emoji) }
+                            .padding(2.dp),
+                    )
+                }
+            }
+        }
+
+        val bubbleBg = if (isMe) tokens.primary else tokens.surface
+        val textColor = if (isMe) tokens.onPrimary else tokens.textPrimary
+        val shape = RoundedCornerShape(
+            topStart = 20.dp,
+            topEnd = 20.dp,
+            bottomStart = if (isMe) 20.dp else 6.dp,
+            bottomEnd = if (isMe) 6.dp else 20.dp,
+        )
+
+        Box(
+            modifier = Modifier
+                .widthIn(max = 280.dp)
+                .clip(shape)
+                .background(bubbleBg)
+                .then(if (!isMe) Modifier.border(1.dp, tokens.borderSubtle, shape) else Modifier)
+                .clickable(onClick = onTapBubble)
+                .padding(if (message.type == MessageType.IMAGE) 6.dp else 13.dp),
+        ) {
+            when (message.type) {
+                MessageType.IMAGE -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (message.media != null) {
+                            BableMediaView(
+                                media = message.media,
+                                contentDescription = message.text,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(170.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                            )
+                        }
+                        if (message.text.isNotBlank()) {
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = textColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                MessageType.VOICE -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (isMe) tokens.onPrimary.copy(alpha = 0.2f) else tokens.primarySoft)
+                                .clickable { playingVoice = !playingVoice },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BableDimensionalIcon(
+                                type = if (playingVoice) BableIconType.PAUSE else BableIconType.PLAY,
+                                size = 15.dp,
+                                selected = true,
+                                accentColor = if (isMe) tokens.onPrimary else tokens.primary,
+                            )
+                        }
+                        // Minimalist animated waveform bars
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            listOf(10, 18, 13, 22, 16, 11, 20, 14, 9, 17).forEachIndexed { i, h ->
+                                val barH = if (playingVoice && i % 2 == 0) (h + 4).dp else h.dp
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(barH)
+                                        .clip(CircleShape)
+                                        .background(textColor.copy(alpha = if (playingVoice || i < 4) 0.9f else 0.4f)),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "0:${message.voiceDurationSec.toString().padStart(2, '0')}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColor.copy(alpha = 0.85f),
+                        )
+                    }
+                }
+                else -> {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = textColor,
+                    )
+                }
+            }
+        }
+
+        // Reaction + Timestamp + Read Receipt
+        Row(
+            modifier = Modifier.padding(top = 3.dp, start = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!message.reaction.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(tokens.surfaceElevated)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(text = message.reaction, fontSize = 12.sp)
+                }
+            }
+            Text(
+                text = buildString {
+                    append(message.timestampLabel)
+                    if (isMe && message.isRead) append(" · Seen")
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textTertiary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TypingIndicatorBubble() {
+    val tokens = BableThemeTokens.colors
+    val infinite = rememberInfiniteTransition(label = "typing")
+    val pulse by infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(650, easing = LinearEasing), RepeatMode.Reverse),
+        label = "typing_alpha",
+    )
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(tokens.surface)
+            .border(1.dp, tokens.borderSubtle, RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { idx ->
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(tokens.primary.copy(alpha = if (idx == 1) 1f - pulse + 0.35f else pulse)),
+            )
+        }
+    }
+}

@@ -1,0 +1,63 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Light Mode — Warm Pearl & Soft Lavender Identity
+val LightBableColors = BableColors(
+    isDark = false,
+    background = Color(0xFFFAF9F7),
+    surface = Color(0xFFFFFFFF),
+    surfaceElevated = Color(0xFFF4F2FA),
+    surfaceSubtle = Color(0xFFF2F0F5),
+    border = Color(0xFFE6E2F0),
+    borderSubtle = Color(0xFFF0EDF7),
+    primary = Color(0xFF836AF2),
+    primarySoft = Color(0xFFEEEAFF),
+    primaryGlow = Color(0xFFB5A4FF),
+    onPrimary = Color(0xFFFFFFFF),
+    accentMint = Color(0xFF4FB896),
+    accentMintSoft = Color(0xFFE7F7F1),
+    accentRose = Color(0xFFEC7A93),
+    accentRoseSoft = Color(0xFFFEEEF2),
+    accentSky = Color(0xFF66A3E6),
+    accentSkySoft = Color(0xFFEBF4FD),
+    accentAmber = Color(0xFFE7A95A),
+    textPrimary = Color(0xFF1A1826),
+    textSecondary = Color(0xFF646078),
+    textTertiary = Color(0xFF9A95AD),
+    iconInactive = Color(0xFF8F8AA3),
+    iconHighlight = Color(0xFFFFFFFF),
+    iconShadow = Color(0x28554399),
+    scrim = Color(0x9912101C),
+    onlineDot = Color(0xFF47C496),
+)
+
+// Dark Mode — Deep Velvety Charcoal & Luminous Lavender
+val DarkBableColors = BableColors(
+    isDark = true,
+    background = Color(0xFF14141A),
+    surface = Color(0xFF1C1B24),
+    surfaceElevated = Color(0xFF252432),
+    surfaceSubtle = Color(0xFF1F1E29),
+    border = Color(0xFF302E42),
+    borderSubtle = Color(0xFF262436),
+    primary = Color(0xFFA996FF),
+    primarySoft = Color(0xFF2D274A),
+    primaryGlow = Color(0xFF7B63E8),
+    onPrimary = Color(0xFF161326),
+    accentMint = Color(0xFF6BD4B1),
+    accentMintSoft = Color(0xFF1C352E),
+    accentRose = Color(0xFFF58FA6),
+    accentRoseSoft = Color(0xFF3A222C),
+    accentSky = Color(0xFF82BAFA),
+    accentSkySoft = Color(0xFF1D2E45),
+    accentAmber = Color(0xFFF2BE76),
+    textPrimary = Color(0xFFF3F2F8),
+    textSecondary = Color(0xFFA39FB8),
+    textTertiary = Color(0xFF726E87),
+    iconInactive = Color(0xFF8A85A3),
+    iconHighlight = Color(0x4DFFFFFF),
+    iconShadow = Color(0x6606050D),
+    scrim = Color(0xCC0A0912),
+    onlineDot = Color(0xFF5CE0AE),
+)

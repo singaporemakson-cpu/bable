@@ -1,0 +1,441 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import com.example.data.model.NotificationGroup
+import com.example.data.model.NotificationItem
+import com.example.data.model.NotificationType
+import com.example.data.model.UserProfile
+import com.example.data.preferences.AppPreferences
+import com.example.ui.components.BableBrandMark
+import com.example.ui.components.BableIconCircleButton
+import com.example.ui.components.BablePillButton
+import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.icons.BableDimensionalIcon
+import com.example.ui.icons.BableIconType
+import com.example.ui.theme.BableRadii
+import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.ThemeMode
+
+@Composable
+fun NotificationsScreen(
+    notifications: List<NotificationItem>,
+    users: Map<String, UserProfile>,
+    onBack: () -> Unit,
+    onMarkAllRead: () -> Unit,
+    onOpenProfile: (String) -> Unit,
+    onRespondFollowRequest: (notificationId: String, accept: Boolean) -> Unit,
+    onRespondRelationshipRequest: (notificationId: String, accept: Boolean) -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val tokens = BableThemeTokens.colors
+    val todayItems = notifications.filter { it.group == NotificationGroup.TODAY }
+    val earlierItems = notifications.filter { it.group == NotificationGroup.EARLIER }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tokens.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("notifications_screen"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BableIconCircleButton(
+                    icon = BableIconType.BACK,
+                    contentDescription = "Back",
+                    onClick = onBack,
+                )
+                Text(
+                    text = "Activity",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = tokens.textPrimary,
+                )
+            }
+            Text(
+                text = "Mark all read",
+                style = MaterialTheme.typography.labelMedium,
+                color = tokens.primary,
+                modifier = Modifier
+                    .clickable(onClick = onMarkAllRead)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+        HorizontalDivider(thickness = 0.8.dp, color = tokens.borderSubtle)
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = 12.dp),
+        ) {
+            if (todayItems.isNotEmpty()) {
+                item(key = "header_today") {
+                    Text(
+                        text = NotificationGroup.TODAY.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tokens.textSecondary,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                    )
+                }
+                items(todayItems, key = { it.id }) { item ->
+                    NotificationRow(
+                        item = item,
+                        actor = users[item.actorId],
+                        onOpenProfile = { onOpenProfile(item.actorId) },
+                        onRespondFollowRequest = onRespondFollowRequest,
+                        onRespondRelationshipRequest = onRespondRelationshipRequest,
+                    )
+                }
+            }
+
+            if (earlierItems.isNotEmpty()) {
+                item(key = "header_earlier") {
+                    Text(
+                        text = NotificationGroup.EARLIER.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tokens.textSecondary,
+                        modifier = Modifier
+                            .padding(horizontal = 18.dp)
+                            .padding(top = 16.dp, bottom = 8.dp),
+                    )
+                }
+                items(earlierItems, key = { it.id }) { item ->
+                    NotificationRow(
+                        item = item,
+                        actor = users[item.actorId],
+                        onOpenProfile = { onOpenProfile(item.actorId) },
+                        onRespondFollowRequest = onRespondFollowRequest,
+                        onRespondRelationshipRequest = onRespondRelationshipRequest,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationRow(
+    item: NotificationItem,
+    actor: UserProfile?,
+    onOpenProfile: () -> Unit,
+    onRespondFollowRequest: (String, Boolean) -> Unit,
+    onRespondRelationshipRequest: (String, Boolean) -> Unit,
+) {
+    val tokens = BableThemeTokens.colors
+    val iconType = when (item.type) {
+        NotificationType.LIKE -> BableIconType.LIKE
+        NotificationType.COMMENT -> BableIconType.COMMENT
+        NotificationType.FOLLOW, NotificationType.FOLLOW_REQUEST -> BableIconType.FOLLOW
+        NotificationType.MENTION -> BableIconType.SPARKLE
+        NotificationType.MESSAGE -> BableIconType.MESSAGES
+        NotificationType.RELATIONSHIP_REQUEST, NotificationType.RELATIONSHIP_CONFIRMED -> BableIconType.LINK_HEART
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (!item.isRead) tokens.primarySoft.copy(alpha = 0.28f) else tokens.background)
+            .clickable(onClick = onOpenProfile)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box {
+            if (actor != null) {
+                DigitalBeingAvatar(being = actor.being, size = 44.dp)
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(tokens.surface)
+                    .border(1.dp, tokens.borderSubtle, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                BableDimensionalIcon(
+                    type = iconType,
+                    size = 12.dp,
+                    selected = true,
+                    accentColor = when (item.type) {
+                        NotificationType.LIKE, NotificationType.RELATIONSHIP_REQUEST, NotificationType.RELATIONSHIP_CONFIRMED -> tokens.accentRose
+                        else -> tokens.primary
+                    },
+                )
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = tokens.textPrimary)) {
+                        append(actor?.displayName ?: "Bable Being")
+                        append(" ")
+                    }
+                    withStyle(SpanStyle(color = tokens.textPrimary)) {
+                        append(item.message)
+                    }
+                    withStyle(SpanStyle(color = tokens.textTertiary)) {
+                        append("  ")
+                        append(item.timestampLabel)
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+
+            // Interactive Request Actions
+            if ((item.type == NotificationType.FOLLOW_REQUEST || item.type == NotificationType.RELATIONSHIP_REQUEST) && !item.actionResolved) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BablePillButton(
+                        text = if (item.type == NotificationType.RELATIONSHIP_REQUEST) "Confirm Link" else "Accept",
+                        filled = true,
+                        onClick = {
+                            if (item.type == NotificationType.RELATIONSHIP_REQUEST) {
+                                onRespondRelationshipRequest(item.id, true)
+                            } else {
+                                onRespondFollowRequest(item.id, true)
+                            }
+                        },
+                    )
+                    BablePillButton(
+                        text = "Decline",
+                        filled = false,
+                        onClick = {
+                            if (item.type == NotificationType.RELATIONSHIP_REQUEST) {
+                                onRespondRelationshipRequest(item.id, false)
+                            } else {
+                                onRespondFollowRequest(item.id, false)
+                            }
+                        },
+                    )
+                }
+            } else if (!item.actionOutcomeLabel.isNullOrBlank()) {
+                Text(
+                    text = item.actionOutcomeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.accentMint,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(
+    preferences: AppPreferences,
+    onBack: () -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+    onTogglePushAlerts: (Boolean) -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val tokens = BableThemeTokens.colors
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tokens.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("settings_screen"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BableIconCircleButton(
+                icon = BableIconType.BACK,
+                contentDescription = "Back",
+                onClick = onBack,
+            )
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.titleLarge,
+                color = tokens.textPrimary,
+            )
+        }
+        HorizontalDivider(thickness = 0.8.dp, color = tokens.borderSubtle)
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            // Theme Switcher
+            item(key = "theme_section") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.lg))
+                        .background(tokens.surface)
+                        .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Appearance",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = tokens.textPrimary,
+                    )
+                    Text(
+                        text = "Choose how Bable's warm light and deep charcoal dark themes adapt to your device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            val selected = preferences.themeMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("theme_mode_${mode.name.lowercase()}")
+                                    .clip(RoundedCornerShape(BableRadii.pill))
+                                    .background(if (selected) tokens.primary else tokens.surfaceElevated)
+                                    .border(
+                                        1.dp,
+                                        if (selected) tokens.primary else tokens.borderSubtle,
+                                        RoundedCornerShape(BableRadii.pill),
+                                    )
+                                    .clickable { onSelectTheme(mode) }
+                                    .padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) tokens.onPrimary else tokens.textPrimary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Experience & Privacy Controls
+            item(key = "controls_section") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.lg))
+                        .background(tokens.surface)
+                        .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = "Android Experience",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = tokens.textPrimary,
+                    )
+                    SettingToggleRow(
+                        title = "Tactile Haptics",
+                        subtitle = "Subtle spring vibration on likes, pulses, and avatar taps",
+                        checked = preferences.hapticsEnabled,
+                        onCheckedChange = onToggleHaptics,
+                    )
+                    HorizontalDivider(thickness = 0.6.dp, color = tokens.borderSubtle)
+                    SettingToggleRow(
+                        title = "Push Notification Architecture",
+                        subtitle = "Alerts for messages, synced beings, and mutual links",
+                        checked = preferences.pushAlertsEnabled,
+                        onCheckedChange = onTogglePushAlerts,
+                    )
+                }
+            }
+
+            // About Card
+            item(key = "about_bable") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.lg))
+                        .background(tokens.surfaceElevated)
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BableBrandMark(showTagline = true)
+                    Text(
+                        text = "Version 1.0 · Android-First Digital Being Social Network. Privacy-respecting relationships and replaceable backend architecture ready.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val tokens = BableThemeTokens.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall, color = tokens.textPrimary)
+            Spacer(Modifier.height(2.dp))
+            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = tokens.primary),
+        )
+    }
+}
