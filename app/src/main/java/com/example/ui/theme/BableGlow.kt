@@ -19,8 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -32,7 +31,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.motion.BableMotion
-import com.example.ui.motion.rememberReducedMotion
+import com.example.ui.motion.LocalReducedMotion
 
 /**
  * Configurable intensity tiers for Bable's Living Cosmic Glow system.
@@ -44,11 +43,6 @@ enum class GlowIntensity(val label: String, val multiplier: Float) {
     RADIANT("Radiant", 1.32f),
 }
 
-/**
- * Unified contextual illumination tokens for Bable.
- * Every glow effect across icons, buttons, avatars, stories, search bars, and surfaces
- * derives its color, alpha, and softness from these theme-aware tokens.
- */
 @Immutable
 data class BableGlowTokens(
     val isDark: Boolean,
@@ -128,8 +122,8 @@ val LocalBableGlow = staticCompositionLocalOf<BableGlowTokens> {
 }
 
 /**
- * Draws a restrained, GPU-efficient diffused ambient aura behind an element.
- * Uses a single radial gradient pass (zero blur stack overhead) and smoothly animates on state change.
+ * GPU-cached diffused ambient aura behind an element.
+ * Caches its RadialGradient via drawWithCache and reads animated alpha in the draw phase (zero recompositions).
  */
 fun Modifier.bableAmbientAura(
     active: Boolean,
@@ -139,44 +133,50 @@ fun Modifier.bableAmbientAura(
     verticalOffset: Dp = 2.dp,
 ): Modifier = composed {
     val glow = BableThemeTokens.glow
-    val reducedMotion = rememberReducedMotion()
+    val reducedMotion = LocalReducedMotion.current
     val tint = color ?: glow.selectedGlow
     val targetAlpha = if (active) {
         glow.scaledAlpha(glow.selectedAlpha * alphaMultiplier, maxAlpha = 0.42f)
     } else {
         0f
     }
-    val animatedAlpha by animateFloatAsState(
+    val alphaState = animateFloatAsState(
         targetValue = targetAlpha,
-        animationSpec = if (reducedMotion) tween(90) else tween(240, easing = FastOutSlowInEasing),
+        animationSpec = if (reducedMotion) tween(90) else tween(200, easing = FastOutSlowInEasing),
         label = "ambient_aura_alpha",
     )
 
-    drawBehind {
-        if (animatedAlpha > 0.008f) {
-            val spreadPx = spread.toPx()
-            val radius = (maxOf(size.width, size.height) * 0.56f + spreadPx).coerceAtLeast(1f)
-            val center = Offset(size.width * 0.5f, size.height * 0.5f + verticalOffset.toPx())
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        tint.copy(alpha = animatedAlpha),
-                        tint.copy(alpha = animatedAlpha * 0.42f),
-                        Color.Transparent,
-                    ),
-                    center = center,
+    drawWithCache {
+        val spreadPx = spread.toPx()
+        val radius = (maxOf(size.width, size.height) * 0.56f + spreadPx).coerceAtLeast(1f)
+        val center = Offset(size.width * 0.5f, size.height * 0.5f + verticalOffset.toPx())
+        // Cache a unit-alpha gradient shader once per size/tint, modulate smoothly via drawCircle(alpha = ...)
+        val cachedBrush = Brush.radialGradient(
+            colors = listOf(
+                tint,
+                tint.copy(alpha = 0.42f),
+                Color.Transparent,
+            ),
+            center = center,
+            radius = radius,
+        )
+        onDrawBehind {
+            val a = alphaState.value
+            if (a > 0.008f) {
+                drawCircle(
+                    brush = cachedBrush,
                     radius = radius,
-                ),
-                radius = radius,
-                center = center,
-            )
+                    center = center,
+                    alpha = a,
+                )
+            }
         }
     }
 }
 
 /**
- * Draws a crisp, subtle specular top-edge highlight and contextual luminous border around rounded surfaces.
- * Gives cards, pills, search bars, and elevated sheets refined dimensional lighting without heavy shadows.
+ * Crisp specular top-edge highlight and contextual luminous border around rounded surfaces.
+ * Uses drawWithCache so gradient brushes are allocated once per size/theme rather than per frame.
  */
 fun Modifier.bableLuminousEdge(
     cornerRadius: Dp,
@@ -187,51 +187,66 @@ fun Modifier.bableLuminousEdge(
     val glow = BableThemeTokens.glow
     val colors = BableThemeTokens.colors
     val tint = accentColor ?: glow.luminousEdge
-    val activeAlpha by animateFloatAsState(
+    val activeAlphaState = animateFloatAsState(
         targetValue = if (active) glow.scaledAlpha(if (glow.isDark) 0.56f else 0.44f, 0.72f) else 0f,
-        animationSpec = tween(220),
+        animationSpec = tween(180),
         label = "luminous_edge_alpha",
     )
 
-    drawWithContent {
-        drawContent()
+    drawWithCache {
         val r = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
         val strokePx = strokeWidth.toPx()
+        val topLeft = Offset(strokePx / 2f, strokePx / 2f)
+        val rectSize = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f))
+        val corner = CornerRadius(r, r)
+        val stroke = Stroke(width = strokePx)
 
-        // Subtle porcelain/cosmic top specular catch-light
         val topSpecAlpha = if (glow.isDark) 0.16f else 0.58f
         val baseBorderAlpha = if (glow.isDark) 0.08f else 0.05f
-        val edgeBrush = if (activeAlpha > 0.01f) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    tint.copy(alpha = (activeAlpha * 1.15f).coerceAtMost(0.82f)),
-                    tint.copy(alpha = activeAlpha * 0.45f),
-                    tint.copy(alpha = activeAlpha * 0.18f),
-                ),
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    glow.surfaceHighlight.copy(alpha = topSpecAlpha),
-                    colors.borderSubtle.copy(alpha = baseBorderAlpha),
-                    Color.Transparent,
-                ),
-            )
-        }
 
-        drawRoundRect(
-            brush = edgeBrush,
-            topLeft = Offset(strokePx / 2f, strokePx / 2f),
-            size = Size(size.width - strokePx, size.height - strokePx),
-            cornerRadius = CornerRadius(r, r),
-            style = Stroke(width = strokePx),
+        val restingBrush = Brush.verticalGradient(
+            colors = listOf(
+                glow.surfaceHighlight.copy(alpha = topSpecAlpha),
+                colors.borderSubtle.copy(alpha = baseBorderAlpha),
+                Color.Transparent,
+            ),
         )
+        val activeBrush = Brush.verticalGradient(
+            colors = listOf(
+                tint,
+                tint.copy(alpha = 0.42f),
+                tint.copy(alpha = 0.16f),
+            ),
+        )
+
+        onDrawWithContent {
+            drawContent()
+            val activeAlpha = activeAlphaState.value
+            if (activeAlpha > 0.01f) {
+                drawRoundRect(
+                    brush = activeBrush,
+                    topLeft = topLeft,
+                    size = rectSize,
+                    cornerRadius = corner,
+                    style = stroke,
+                    alpha = activeAlpha.coerceAtMost(0.85f),
+                )
+            } else {
+                drawRoundRect(
+                    brush = restingBrush,
+                    topLeft = topLeft,
+                    size = rectSize,
+                    cornerRadius = corner,
+                    style = stroke,
+                )
+            }
+        }
     }
 }
 
 /**
- * Tactile press-scale combined with a soft interactive light bloom that gently illuminates on touch.
- * Respects reduced-motion settings and leaves click handling untouched.
+ * Tactile iOS-smooth press-scale combined with a GPU-cached interactive light bloom.
+ * Uses deferred state reads inside drawWithCache and graphicsLayer -> ZERO recompositions on touch!
  */
 fun Modifier.bableInteractiveLight(
     glowColor: Color? = null,
@@ -241,10 +256,10 @@ fun Modifier.bableInteractiveLight(
     spread: Dp = 14.dp,
 ): Modifier = composed {
     val glow = BableThemeTokens.glow
-    val reducedMotion = rememberReducedMotion()
+    val reducedMotion = LocalReducedMotion.current
     var pressed by remember { mutableStateOf(false) }
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed && enabled && !reducedMotion) pressedScale else 1f,
         animationSpec = BableMotion.iconSpring,
         label = "interactive_light_scale",
@@ -258,38 +273,44 @@ fun Modifier.bableInteractiveLight(
         else -> 0f
     }
 
-    val animatedGlow by animateFloatAsState(
+    val glowAlphaState = animateFloatAsState(
         targetValue = targetGlow,
-        animationSpec = if (reducedMotion) tween(80) else spring(dampingRatio = 0.78f, stiffness = 420f),
+        animationSpec = if (reducedMotion) tween(80) else spring(dampingRatio = 0.80f, stiffness = 460f),
         label = "interactive_light_glow",
     )
 
     this
-        .drawBehind {
-            if (animatedGlow > 0.008f) {
-                val spreadPx = spread.toPx()
-                val rx = size.width * 0.56f + spreadPx
-                val ry = size.height * 0.65f + spreadPx
-                val radius = maxOf(rx, ry).coerceAtLeast(1f)
-                val center = Offset(size.width * 0.5f, size.height * 0.54f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            tint.copy(alpha = animatedGlow),
-                            tint.copy(alpha = animatedGlow * 0.36f),
-                            Color.Transparent,
-                        ),
-                        center = center,
+        .drawWithCache {
+            val spreadPx = spread.toPx()
+            val rx = size.width * 0.56f + spreadPx
+            val ry = size.height * 0.65f + spreadPx
+            val radius = maxOf(rx, ry).coerceAtLeast(1f)
+            val center = Offset(size.width * 0.5f, size.height * 0.54f)
+            val cachedBrush = Brush.radialGradient(
+                colors = listOf(
+                    tint,
+                    tint.copy(alpha = 0.36f),
+                    Color.Transparent,
+                ),
+                center = center,
+                radius = radius,
+            )
+            onDrawBehind {
+                val a = glowAlphaState.value
+                if (a > 0.008f) {
+                    drawCircle(
+                        brush = cachedBrush,
                         radius = radius,
-                    ),
-                    radius = radius,
-                    center = center,
-                )
+                        center = center,
+                        alpha = a,
+                    )
+                }
             }
         }
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
         }
         .pointerInput(enabled) {
             if (!enabled) return@pointerInput
@@ -305,8 +326,8 @@ fun Modifier.bableInteractiveLight(
 }
 
 /**
- * Quiet, stationary atmospheric cosmic lighting wash drawn behind screen headers or hero sections.
- * Zero continuous animation overhead; keeps both warm Light mode and velvety Dark mode serene.
+ * Quiet, stationary GPU-cached atmospheric cosmic wash drawn behind screen headers or hero sections.
+ * Allocates shaders once per size/theme via drawWithCache -> zero scroll overhead.
  */
 fun Modifier.bableCosmicBackdrop(
     primaryTint: Color? = null,
@@ -319,46 +340,44 @@ fun Modifier.bableCosmicBackdrop(
     val primaryAlpha = glow.scaledAlpha(glow.ambientAlpha * alphaScale, maxAlpha = 0.24f)
     val secondaryAlpha = glow.scaledAlpha(glow.ambientAlpha * 0.72f * alphaScale, maxAlpha = 0.18f)
 
-    drawBehind {
-        if (primaryAlpha > 0.004f) {
-            val w = size.width
-            val h = size.height
-            val mainRadius = maxOf(w * 0.72f, 240.dp.toPx())
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        pColor.copy(alpha = primaryAlpha),
-                        pColor.copy(alpha = primaryAlpha * 0.35f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(w * 0.22f, h * 0.05f),
-                    radius = mainRadius,
-                ),
-                radius = mainRadius,
-                center = Offset(w * 0.22f, h * 0.05f),
-            )
+    drawWithCache {
+        val w = size.width
+        val h = size.height
+        val mainRadius = maxOf(w * 0.72f, 240.dp.toPx()).coerceAtLeast(1f)
+        val mainCenter = Offset(w * 0.22f, h * 0.05f)
+        val mainBrush = Brush.radialGradient(
+            colors = listOf(
+                pColor.copy(alpha = primaryAlpha),
+                pColor.copy(alpha = primaryAlpha * 0.35f),
+                Color.Transparent,
+            ),
+            center = mainCenter,
+            radius = mainRadius,
+        )
 
-            val secRadius = maxOf(w * 0.62f, 200.dp.toPx())
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        sColor.copy(alpha = secondaryAlpha),
-                        Color.Transparent,
-                    ),
-                    center = Offset(w * 0.88f, h * 0.14f),
-                    radius = secRadius,
-                ),
-                radius = secRadius,
-                center = Offset(w * 0.88f, h * 0.14f),
-            )
+        val secRadius = maxOf(w * 0.62f, 200.dp.toPx()).coerceAtLeast(1f)
+        val secCenter = Offset(w * 0.88f, h * 0.14f)
+        val secBrush = Brush.radialGradient(
+            colors = listOf(
+                sColor.copy(alpha = secondaryAlpha),
+                Color.Transparent,
+            ),
+            center = secCenter,
+            radius = secRadius,
+        )
+
+        onDrawBehind {
+            if (primaryAlpha > 0.004f) {
+                drawCircle(brush = mainBrush, radius = mainRadius, center = mainCenter)
+                drawCircle(brush = secBrush, radius = secRadius, center = secCenter)
+            }
         }
     }
 }
 
 /**
- * Restrained, calm breathing halo strictly for contextual live indicators
- * (unread notifications, unread messages, live voice recording).
- * Automatically becomes static when reduced-motion is active or when [active] is false.
+ * Calm GPU-cached breathing halo strictly for contextual live indicators.
+ * Reads pulse value only inside onDrawBehind (zero recompositions, zero brush allocations per frame).
  */
 fun Modifier.bableNotificationPulse(
     active: Boolean,
@@ -367,14 +386,15 @@ fun Modifier.bableNotificationPulse(
 ): Modifier = composed {
     if (!active) return@composed this
     val glow = BableThemeTokens.glow
-    val reducedMotion = rememberReducedMotion()
+    val reducedMotion = LocalReducedMotion.current
     val tint = color ?: glow.notificationGlow
+    val baseAlpha = glow.scaledAlpha(glow.notificationAlpha, maxAlpha = 0.38f)
 
-    val pulseFactor = if (reducedMotion) {
-        0.75f
+    val pulseState = if (reducedMotion) {
+        remember { mutableStateOf(0.75f) }
     } else {
         val infinite = rememberInfiniteTransition(label = "notif_pulse")
-        val value by infinite.animateFloat(
+        infinite.animateFloat(
             initialValue = 0.45f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(
@@ -383,32 +403,34 @@ fun Modifier.bableNotificationPulse(
             ),
             label = "notif_pulse_val",
         )
-        value
     }
 
-    val baseAlpha = glow.scaledAlpha(glow.notificationAlpha, maxAlpha = 0.38f)
-
-    drawBehind {
-        val radius = (maxOf(size.width, size.height) * 0.52f + spread.toPx() * (0.75f + 0.25f * pulseFactor))
-            .coerceAtLeast(1f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    tint.copy(alpha = baseAlpha * pulseFactor),
-                    tint.copy(alpha = baseAlpha * 0.30f * pulseFactor),
-                    Color.Transparent,
-                ),
-                center = center,
-                radius = radius,
+    drawWithCache {
+        val radius = (maxOf(size.width, size.height) * 0.52f + spread.toPx()).coerceAtLeast(1f)
+        val centerOffset = Offset(size.width * 0.5f, size.height * 0.5f)
+        val cachedBrush = Brush.radialGradient(
+            colors = listOf(
+                tint,
+                tint.copy(alpha = 0.30f),
+                Color.Transparent,
             ),
+            center = centerOffset,
             radius = radius,
-            center = center,
         )
+        onDrawBehind {
+            val factor = pulseState.value
+            drawCircle(
+                brush = cachedBrush,
+                radius = radius,
+                center = centerOffset,
+                alpha = (baseAlpha * factor).coerceIn(0f, 1f),
+            )
+        }
     }
 }
 
 /**
- * Subtle luminous hairline divider for top of bottom bars and modal sheets.
+ * Subtle GPU-cached luminous hairline divider for top of bottom bars and modal sheets.
  */
 fun Modifier.bableLuminousTopHairline(
     accentColor: Color? = null,
@@ -418,47 +440,53 @@ fun Modifier.bableLuminousTopHairline(
     val tint = accentColor ?: glow.ambientPrimary
     val edgeAlpha = glow.scaledAlpha(if (glow.isDark) 0.36f else 0.26f, maxAlpha = 0.50f)
 
-    drawWithContent {
-        drawContent()
-        drawLine(
-            brush = Brush.horizontalGradient(
-                colors = listOf(
-                    colors.borderSubtle.copy(alpha = 0.4f),
-                    tint.copy(alpha = edgeAlpha),
-                    glow.ambientSecondary.copy(alpha = edgeAlpha * 0.8f),
-                    colors.borderSubtle.copy(alpha = 0.4f),
-                ),
+    drawWithCache {
+        val strokePx = 1.dp.toPx()
+        val y = 0.5.dp.toPx()
+        val brush = Brush.horizontalGradient(
+            colors = listOf(
+                colors.borderSubtle.copy(alpha = 0.4f),
+                tint.copy(alpha = edgeAlpha),
+                glow.ambientSecondary.copy(alpha = edgeAlpha * 0.8f),
+                colors.borderSubtle.copy(alpha = 0.4f),
             ),
-            start = Offset(0f, 0.5.dp.toPx()),
-            end = Offset(size.width, 0.5.dp.toPx()),
-            strokeWidth = 1.dp.toPx(),
         )
+        onDrawWithContent {
+            drawContent()
+            drawLine(
+                brush = brush,
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = strokePx,
+            )
+        }
     }
 }
 
 /**
- * High-contrast luminous text brush for brand marks and subtle section heading accents.
- * Preserves full readability while lending a refined cosmic sheen.
+ * Memoized high-contrast luminous text brush for brand marks and section headings.
  */
 @Composable
 fun rememberLuminousTextBrush(
     accent: Color = BableThemeTokens.colors.primary,
 ): Brush {
     val colors = BableThemeTokens.colors
-    val mix = if (colors.isDark) {
-        Color(
-            red = (colors.textPrimary.red * 0.58f + accent.red * 0.42f).coerceIn(0f, 1f),
-            green = (colors.textPrimary.green * 0.58f + accent.green * 0.42f).coerceIn(0f, 1f),
-            blue = (colors.textPrimary.blue * 0.58f + accent.blue * 0.42f).coerceIn(0f, 1f),
-        )
-    } else {
-        Color(
-            red = (colors.textPrimary.red * 0.55f + accent.red * 0.45f).coerceIn(0f, 1f),
-            green = (colors.textPrimary.green * 0.55f + accent.green * 0.45f).coerceIn(0f, 1f),
-            blue = (colors.textPrimary.blue * 0.55f + accent.blue * 0.45f).coerceIn(0f, 1f),
+    return remember(colors.isDark, colors.textPrimary, accent) {
+        val mix = if (colors.isDark) {
+            Color(
+                red = (colors.textPrimary.red * 0.58f + accent.red * 0.42f).coerceIn(0f, 1f),
+                green = (colors.textPrimary.green * 0.58f + accent.green * 0.42f).coerceIn(0f, 1f),
+                blue = (colors.textPrimary.blue * 0.58f + accent.blue * 0.42f).coerceIn(0f, 1f),
+            )
+        } else {
+            Color(
+                red = (colors.textPrimary.red * 0.55f + accent.red * 0.45f).coerceIn(0f, 1f),
+                green = (colors.textPrimary.green * 0.55f + accent.green * 0.45f).coerceIn(0f, 1f),
+                blue = (colors.textPrimary.blue * 0.55f + accent.blue * 0.45f).coerceIn(0f, 1f),
+            )
+        }
+        Brush.linearGradient(
+            colors = listOf(colors.textPrimary, colors.textPrimary, mix),
         )
     }
-    return Brush.linearGradient(
-        colors = listOf(colors.textPrimary, colors.textPrimary, mix),
-    )
 }

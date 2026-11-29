@@ -13,8 +13,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.example.ui.motion.LocalReducedMotion
+import com.example.ui.motion.rememberSystemReducedMotion
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
@@ -43,8 +46,10 @@ fun BableTheme(
         ThemeMode.DARK -> true
     }
 
+    val reducedMotion = rememberSystemReducedMotion()
+
     val target = if (useDark) DarkBableColors else LightBableColors
-    val animSpec = tween<androidx.compose.ui.graphics.Color>(durationMillis = 260)
+    val animSpec = remember { tween<androidx.compose.ui.graphics.Color>(durationMillis = 220) }
 
     val bg by animateColorAsState(target.background, animSpec, label = "bg")
     val surface by animateColorAsState(target.surface, animSpec, label = "surface")
@@ -56,61 +61,69 @@ fun BableTheme(
     val textPrimary by animateColorAsState(target.textPrimary, animSpec, label = "textPrimary")
     val textSecondary by animateColorAsState(target.textSecondary, animSpec, label = "textSecondary")
 
-    val animatedTokens = target.copy(
-        background = bg,
-        surface = surface,
-        surfaceElevated = surfaceElevated,
-        surfaceSubtle = surfaceSubtle,
-        border = border,
-        primary = primary,
-        primarySoft = primarySoft,
-        textPrimary = textPrimary,
-        textSecondary = textSecondary,
-    )
-
-    val glowTokens = createBableGlowTokens(
-        colors = animatedTokens,
-        intensity = glowIntensity,
-    )
-
-    val colorScheme = if (useDark) {
-        darkColorScheme(
-            primary = animatedTokens.primary,
-            onPrimary = animatedTokens.onPrimary,
-            primaryContainer = animatedTokens.primarySoft,
-            onPrimaryContainer = animatedTokens.textPrimary,
-            secondary = animatedTokens.accentMint,
-            onSecondary = animatedTokens.onPrimary,
-            secondaryContainer = animatedTokens.accentMintSoft,
-            tertiary = animatedTokens.accentRose,
-            background = animatedTokens.background,
-            onBackground = animatedTokens.textPrimary,
-            surface = animatedTokens.surface,
-            onSurface = animatedTokens.textPrimary,
-            surfaceVariant = animatedTokens.surfaceElevated,
-            onSurfaceVariant = animatedTokens.textSecondary,
-            outline = animatedTokens.border,
-            outlineVariant = animatedTokens.borderSubtle,
+    val animatedTokens = remember(
+        target, bg, surface, surfaceElevated, surfaceSubtle, border, primary, primarySoft, textPrimary, textSecondary,
+    ) {
+        target.copy(
+            background = bg,
+            surface = surface,
+            surfaceElevated = surfaceElevated,
+            surfaceSubtle = surfaceSubtle,
+            border = border,
+            primary = primary,
+            primarySoft = primarySoft,
+            textPrimary = textPrimary,
+            textSecondary = textSecondary,
         )
-    } else {
-        lightColorScheme(
-            primary = animatedTokens.primary,
-            onPrimary = animatedTokens.onPrimary,
-            primaryContainer = animatedTokens.primarySoft,
-            onPrimaryContainer = animatedTokens.textPrimary,
-            secondary = animatedTokens.accentMint,
-            onSecondary = animatedTokens.onPrimary,
-            secondaryContainer = animatedTokens.accentMintSoft,
-            tertiary = animatedTokens.accentRose,
-            background = animatedTokens.background,
-            onBackground = animatedTokens.textPrimary,
-            surface = animatedTokens.surface,
-            onSurface = animatedTokens.textPrimary,
-            surfaceVariant = animatedTokens.surfaceElevated,
-            onSurfaceVariant = animatedTokens.textSecondary,
-            outline = animatedTokens.border,
-            outlineVariant = animatedTokens.borderSubtle,
+    }
+
+    val glowTokens = remember(useDark, glowIntensity) {
+        createBableGlowTokens(
+            colors = target,
+            intensity = glowIntensity,
         )
+    }
+
+    val colorScheme = remember(useDark, animatedTokens) {
+        if (useDark) {
+            darkColorScheme(
+                primary = animatedTokens.primary,
+                onPrimary = animatedTokens.onPrimary,
+                primaryContainer = animatedTokens.primarySoft,
+                onPrimaryContainer = animatedTokens.textPrimary,
+                secondary = animatedTokens.accentMint,
+                onSecondary = animatedTokens.onPrimary,
+                secondaryContainer = animatedTokens.accentMintSoft,
+                tertiary = animatedTokens.accentRose,
+                background = animatedTokens.background,
+                onBackground = animatedTokens.textPrimary,
+                surface = animatedTokens.surface,
+                onSurface = animatedTokens.textPrimary,
+                surfaceVariant = animatedTokens.surfaceElevated,
+                onSurfaceVariant = animatedTokens.textSecondary,
+                outline = animatedTokens.border,
+                outlineVariant = animatedTokens.borderSubtle,
+            )
+        } else {
+            lightColorScheme(
+                primary = animatedTokens.primary,
+                onPrimary = animatedTokens.onPrimary,
+                primaryContainer = animatedTokens.primarySoft,
+                onPrimaryContainer = animatedTokens.textPrimary,
+                secondary = animatedTokens.accentMint,
+                onSecondary = animatedTokens.onPrimary,
+                secondaryContainer = animatedTokens.accentMintSoft,
+                tertiary = animatedTokens.accentRose,
+                background = animatedTokens.background,
+                onBackground = animatedTokens.textPrimary,
+                surface = animatedTokens.surface,
+                onSurface = animatedTokens.textPrimary,
+                surfaceVariant = animatedTokens.surfaceElevated,
+                onSurfaceVariant = animatedTokens.textSecondary,
+                outline = animatedTokens.border,
+                outlineVariant = animatedTokens.borderSubtle,
+            )
+        }
     }
 
     val view = LocalView.current
@@ -128,6 +141,7 @@ fun BableTheme(
     CompositionLocalProvider(
         LocalBableColors provides animatedTokens,
         LocalBableGlow provides glowTokens,
+        LocalReducedMotion provides reducedMotion,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

@@ -233,22 +233,22 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (feedStage is ProgressiveState.Error && feedStage.cached == null) {
-                    item(key = "feed_error") {
+                    item(key = "feed_error", contentType = "error") {
                         NetworkErrorRetryCard(
                             message = feedStage.message,
                             onRetry = onRetryFeed,
                         )
                     }
                 } else if (showInitialSkeletons) {
-                    item(key = "pulses_skeleton") {
+                    item(key = "pulses_skeleton", contentType = "pulses_skeleton") {
                         PulsesStripSkeleton(modifier = Modifier.widthIn(max = 640.dp))
                     }
-                    items(2, key = { "post_skel_$it" }) {
+                    items(2, key = { "post_skel_$it" }, contentType = { "post_skeleton" }) {
                         FeedPostSkeleton(modifier = Modifier.widthIn(max = 640.dp))
                     }
                 } else {
                     // Pulses (Stories) Horizontal Strip
-                    item(key = "pulses_row") {
+                    item(key = "pulses_row", contentType = "pulses_row") {
                         PulsesStrip(
                             currentUserId = currentUserId,
                             users = users,
@@ -267,7 +267,7 @@ fun HomeScreen(
                     }
 
                     // Feed Items
-                    items(posts, key = { it.id }) { post ->
+                    items(posts, key = { it.id }, contentType = { "feed_post" }) { post ->
                         val author = users[post.authorId]
                         if (author != null) {
                             FeedPostItem(
@@ -301,7 +301,7 @@ fun HomeScreen(
                     }
 
                     // Smooth Infinite Scroll Footer
-                    item(key = "feed_pagination") {
+                    item(key = "feed_pagination", contentType = "pagination") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -514,8 +514,8 @@ private fun PulsesStrip(
 ) {
     val tokens = BableThemeTokens.colors
     val myProfile = users[currentUserId]
-    val myPulse = pulses.firstOrNull { it.userId == currentUserId }
-    val otherPulses = pulses.filter { it.userId != currentUserId }
+    val myPulse = remember(pulses, currentUserId) { pulses.firstOrNull { it.userId == currentUserId } }
+    val otherPulses = remember(pulses, currentUserId) { pulses.filter { it.userId != currentUserId } }
 
     LazyRow(
         modifier = modifier,

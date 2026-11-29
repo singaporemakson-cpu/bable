@@ -157,7 +157,11 @@ fun BableAuthScreen() {
 
     // Attempt silent returning-user sign-in once on launch (GetGoogleIdOption)
     LaunchedEffect(Unit) {
-        GoogleAuthManager.attemptAutoSignIn(context)
+        val job = launch {
+            delay(500)
+            GoogleAuthManager.attemptAutoSignIn(context)
+        }
+        GoogleAuthManager.registerAutoSignInJob(job)
     }
 
     fun clearErrors() {

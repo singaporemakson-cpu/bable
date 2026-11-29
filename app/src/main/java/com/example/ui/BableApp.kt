@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -120,12 +121,6 @@ fun BableApp(
     var selectedTab by remember { mutableStateOf(BableTab.HOME) }
     val overlayStack = remember { mutableStateListOf<BableDestination>() }
     var showCreatePulseSheet by remember { mutableStateOf(false) }
-    var showSplash by remember { mutableStateOf(true) }
-
-    LaunchedEffect(Unit) {
-        delay(580)
-        showSplash = false
-    }
 
     LaunchedEffect(statusBanner) {
         if (statusBanner != null) {
@@ -143,8 +138,8 @@ fun BableApp(
         }
     }
 
-    val unreadNotifications = notifications.count { !it.isRead }
-    val unreadMessages = conversations.sumOf { it.unreadCount }
+    val unreadNotifications = remember(notifications) { notifications.count { !it.isRead } }
+    val unreadMessages = remember(conversations) { conversations.sumOf { it.unreadCount } }
 
     fun pushOverlay(dest: BableDestination) {
         overlayStack.add(dest)
@@ -159,15 +154,15 @@ fun BableApp(
     val activeOverlay = overlayStack.lastOrNull()
     val hasOverlay = activeOverlay != null
 
-    // Subtle Instagram-style background depth shift when a push destination opens over the tabs
-    val baseScale by animateFloatAsState(
-        targetValue = if (hasOverlay && !reducedMotion) 0.965f else 1f,
-        animationSpec = tween(BableMotion.STANDARD_MS, easing = FastOutSlowInEasing),
+    // Deferred iOS-style background depth shift (read strictly inside graphicsLayer & drawBehind -> ZERO root recompositions!)
+    val baseScaleState = animateFloatAsState(
+        targetValue = if (hasOverlay && !reducedMotion) 0.968f else 1f,
+        animationSpec = BableMotion.iosScaleSpring,
         label = "base_depth_scale",
     )
-    val baseDimAlpha by animateFloatAsState(
-        targetValue = if (hasOverlay) 0.24f else 0f,
-        animationSpec = tween(BableMotion.STANDARD_MS),
+    val baseDimAlphaState = animateFloatAsState(
+        targetValue = if (hasOverlay) 0.22f else 0f,
+        animationSpec = tween(180),
         label = "base_dim_alpha",
     )
 
@@ -181,8 +176,9 @@ fun BableApp(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = baseScale
-                    scaleY = baseScale
+                    val s = baseScaleState.value
+                    scaleX = s
+                    scaleY = s
                 },
         ) {
             val isExpanded = maxWidth >= 840.dp
@@ -191,8 +187,8 @@ fun BableApp(
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
-                        fadeIn(tween(if (reducedMotion) 90 else 190)) togetherWith
-                            fadeOut(tween(if (reducedMotion) 80 else 140))
+                        fadeIn(tween(if (reducedMotion) 70 else 115)) togetherWith
+                            fadeOut(tween(if (reducedMotion) 60 else 95))
                     },
                     modifier = contentModifier,
                     label = "tab_switch",
@@ -294,13 +290,18 @@ fun BableApp(
                         BableTab.MY_BEING -> {
                             val me = users[currentUserId]
                             if (me != null) {
-                                val mySlides = pulses.filter { it.userId == me.id }.flatMap { it.slides }
+                                val mySlides = remember(pulses, me.id) {
+                                    pulses.filter { it.userId == me.id }.flatMap { it.slides }
+                                }
+                                val myPosts = remember(posts, me.id) { posts.filter { it.authorId == me.id } }
+                                val myTagged = remember(posts, me.id) { posts.filter { me.id in it.taggedUserIds } }
+                                val mySaved = remember(posts) { posts.filter { it.isSaved } }
                                 ProfileScreen(
                                     user = me,
                                     isCurrentUser = true,
-                                    userPosts = posts.filter { it.authorId == me.id },
-                                    taggedPosts = posts.filter { me.id in it.taggedUserIds },
-                                    savedPosts = posts.filter { it.isSaved },
+                                    userPosts = myPosts,
+                                    taggedPosts = myTagged,
+                                    savedPosts = mySaved,
                                     availableHighlightSlides = mySlides,
                                     hapticsEnabled = appPreferences.hapticsEnabled,
                                     listState = myBeingListState,
@@ -348,14 +349,17 @@ fun BableApp(
             }
         }
 
-        // Subtle scrim behind active overlay
-        if (baseDimAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = baseDimAlpha)),
-            )
-        }
+        // Subtle GPU scrim behind active overlay (deferred drawBehind read -> zero root recomposition)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val alpha = baseDimAlphaState.value
+                    if (alpha > 0.005f) {
+                        drawRect(Color.Black.copy(alpha = alpha))
+                    }
+                },
+        )
 
         // Layer 2: Animated Overlays (Slide Push, Modal Expand, or Pulse Zoom) with auto request cancellation
         AnimatedContent(
@@ -589,37 +593,6 @@ fun BableApp(
                     style = MaterialTheme.typography.labelMedium,
                     color = tokens.textPrimary,
                 )
-            }
-        }
-
-        // Native-Feel Animated Launch Splash Overlay with Living Cosmic Halo
-        AnimatedVisibility(
-            visible = showSplash,
-            exit = fadeOut(tween(300)),
-        ) {
-            val myBeing = users[currentUserId]?.being
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(tokens.background)
-                    .bableCosmicBackdrop(alphaScale = 1.15f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    if (myBeing != null) {
-                        DigitalBeingAvatar(
-                            being = myBeing,
-                            size = 96.dp,
-                            animateFloat = true,
-                            personalAtmosphere = true,
-                        )
-                        Spacer(Modifier.height(16.dp))
-                    }
-                    BableBrandMark(showTagline = true)
-                }
             }
         }
     }

@@ -20,7 +20,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,6 +38,7 @@ import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.ui.BableApp
 import com.example.ui.components.BableBrandMark
+import com.example.ui.components.BableLaunchSplashOverlay
 import com.example.ui.components.BablePillButton
 import com.example.ui.screens.BableAuthScreen
 import com.example.ui.screens.CreateYourBeingScreen
@@ -54,67 +58,78 @@ class MainActivity : ComponentActivity() {
             val authSession by remember { GoogleAuthManager.authStateFlow() }
                 .collectAsStateWithLifecycle(initialValue = AuthSessionState.Loading)
 
+            var showLaunchAnimation by rememberSaveable { mutableStateOf(true) }
+
             BableTheme(
                 themeMode = prefs.themeMode,
                 glowIntensity = prefs.glowIntensity,
             ) {
-                when (val session = authSession) {
-                    AuthSessionState.Loading -> {
-                        BableCosmicLoadingScreen(statusLabel = "Connecting to Bable…")
-                    }
-
-                    AuthSessionState.SignedOut -> {
-                        BableAuthScreen()
-                    }
-
-                    is AuthSessionState.SignedIn -> {
-                        val firebaseUser = session.user
-                        val databaseId = remember(context) {
-                            context.getString(R.string.firestore_database_id)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when (val session = authSession) {
+                        AuthSessionState.Loading -> {
+                            BableCosmicLoadingScreen(statusLabel = "Connecting to Bable…")
                         }
-                        // Strict per-UID keying guarantees zero cross-user ViewModel or listener leakage
-                        key(firebaseUser.uid) {
-                            val bableViewModel: BableViewModel = viewModel(
-                                key = firebaseUser.uid,
-                                factory = BableViewModel.factory(
-                                    appContext = context.applicationContext,
-                                    databaseId = databaseId,
-                                    userId = firebaseUser.uid,
-                                    userEmail = firebaseUser.email.orEmpty(),
-                                ),
-                            )
-                            val bootstrapState by bableViewModel.profileBootstrapState.collectAsStateWithLifecycle()
 
-                            when (val state = bootstrapState) {
-                                ProfileBootstrapState.Loading -> {
-                                    BableCosmicLoadingScreen(statusLabel = "Syncing your Digital Being…")
-                                }
+                        AuthSessionState.SignedOut -> {
+                            BableAuthScreen()
+                        }
 
-                                ProfileBootstrapState.NeedsOnboarding -> {
-                                    CreateYourBeingScreen(
-                                        suggestedDisplayName = firebaseUser.displayName.orEmpty(),
-                                        suggestedEmail = firebaseUser.email.orEmpty(),
-                                        onCheckUsername = bableViewModel::checkUsernameAvailability,
-                                        onCompleteOnboarding = bableViewModel::completeBeingOnboarding,
-                                        onSignOut = { bableViewModel.signOut(context) },
-                                    )
-                                }
+                        is AuthSessionState.SignedIn -> {
+                            val firebaseUser = session.user
+                            val databaseId = remember(context) {
+                                context.getString(R.string.firestore_database_id)
+                            }
+                            // Strict per-UID keying guarantees zero cross-user ViewModel or listener leakage
+                            key(firebaseUser.uid) {
+                                val bableViewModel: BableViewModel = viewModel(
+                                    key = firebaseUser.uid,
+                                    factory = BableViewModel.factory(
+                                        appContext = context.applicationContext,
+                                        databaseId = databaseId,
+                                        userId = firebaseUser.uid,
+                                        userEmail = firebaseUser.email.orEmpty(),
+                                    ),
+                                )
+                                val bootstrapState by bableViewModel.profileBootstrapState.collectAsStateWithLifecycle()
 
-                                is ProfileBootstrapState.Error -> {
-                                    BableBootstrapErrorScreen(
-                                        message = state.message,
-                                        onSignOut = { bableViewModel.signOut(context) },
-                                    )
-                                }
+                                when (val state = bootstrapState) {
+                                    ProfileBootstrapState.Loading -> {
+                                        BableCosmicLoadingScreen(statusLabel = "Syncing your Digital Being…")
+                                    }
 
-                                is ProfileBootstrapState.Ready -> {
-                                    BableApp(
-                                        viewModel = bableViewModel,
-                                        onSignOut = { bableViewModel.signOut(context) },
-                                    )
+                                    ProfileBootstrapState.NeedsOnboarding -> {
+                                        CreateYourBeingScreen(
+                                            suggestedDisplayName = firebaseUser.displayName.orEmpty(),
+                                            suggestedEmail = firebaseUser.email.orEmpty(),
+                                            onCheckUsername = bableViewModel::checkUsernameAvailability,
+                                            onCompleteOnboarding = bableViewModel::completeBeingOnboarding,
+                                            onSignOut = { bableViewModel.signOut(context) },
+                                        )
+                                    }
+
+                                    is ProfileBootstrapState.Error -> {
+                                        BableBootstrapErrorScreen(
+                                            message = state.message,
+                                            onSignOut = { bableViewModel.signOut(context) },
+                                        )
+                                    }
+
+                                    is ProfileBootstrapState.Ready -> {
+                                        BableApp(
+                                            viewModel = bableViewModel,
+                                            onSignOut = { bableViewModel.signOut(context) },
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
+
+                    // Cute 120fps animated launch splash plays on every app opening (signed out or signed in)
+                    if (showLaunchAnimation) {
+                        BableLaunchSplashOverlay(
+                            onFinished = { showLaunchAnimation = false },
+                        )
                     }
                 }
             }

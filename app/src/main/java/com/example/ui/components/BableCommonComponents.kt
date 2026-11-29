@@ -22,9 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -32,11 +34,11 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.MediaSource
@@ -62,45 +64,40 @@ fun BableBrandMark(
     val tokens = BableThemeTokens.colors
     val glow = BableThemeTokens.glow
     val brandTextBrush = rememberLuminousTextBrush(accent = tokens.primary)
+    val haloAlpha = glow.scaledAlpha(if (tokens.isDark) 0.30f else 0.20f, 0.38f)
 
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Canvas(modifier = Modifier.size(28.dp)) {
-            val s = size.minDimension
-            // Soft cosmic halo behind the synced twin orbs
-            val haloAlpha = glow.scaledAlpha(if (tokens.isDark) 0.30f else 0.20f, 0.38f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glow.ambientPrimary.copy(alpha = haloAlpha), Color.Transparent),
-                    center = Offset(s * 0.50f, s * 0.52f),
-                    radius = s * 0.64f,
-                ),
-                radius = s * 0.64f,
-                center = Offset(s * 0.50f, s * 0.52f),
-            )
-            // Twin dimensional synced orbs
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White, tokens.primary, tokens.primaryGlow),
-                    center = Offset(s * 0.32f, s * 0.34f),
-                    radius = s * 0.42f,
-                ),
-                radius = s * 0.30f,
-                center = Offset(s * 0.36f, s * 0.50f),
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White, tokens.accentRose, tokens.primary),
-                    center = Offset(s * 0.62f, s * 0.38f),
-                    radius = s * 0.36f,
-                ),
-                radius = s * 0.24f,
-                center = Offset(s * 0.68f, s * 0.54f),
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .drawWithCache {
+                    val s = size.minDimension.coerceAtLeast(1f)
+                    val haloBrush = Brush.radialGradient(
+                        colors = listOf(glow.ambientPrimary.copy(alpha = haloAlpha), Color.Transparent),
+                        center = Offset(s * 0.50f, s * 0.52f),
+                        radius = s * 0.64f,
+                    )
+                    val orb1Brush = Brush.radialGradient(
+                        colors = listOf(Color.White, tokens.primary, tokens.primaryGlow),
+                        center = Offset(s * 0.32f, s * 0.34f),
+                        radius = s * 0.42f,
+                    )
+                    val orb2Brush = Brush.radialGradient(
+                        colors = listOf(Color.White, tokens.accentRose, tokens.primary),
+                        center = Offset(s * 0.62f, s * 0.38f),
+                        radius = s * 0.36f,
+                    )
+                    onDrawBehind {
+                        drawCircle(brush = haloBrush, radius = s * 0.64f, center = Offset(s * 0.50f, s * 0.52f))
+                        drawCircle(brush = orb1Brush, radius = s * 0.30f, center = Offset(s * 0.36f, s * 0.50f))
+                        drawCircle(brush = orb2Brush, radius = s * 0.24f, center = Offset(s * 0.68f, s * 0.54f))
+                    }
+                },
+        )
         Column {
             Text(
                 text = "Bable",
@@ -121,8 +118,9 @@ fun BableBrandMark(
 }
 
 /**
- * Unified high-resolution media renderer supporting bundled drawables, Android Photo Picker URIs,
- * and serene ambient typography canvases with optional gentle tone filters.
+ * High-performance media renderer supporting bundled drawables (decoded asynchronously off main thread via Coil),
+ * Android Photo Picker URIs, and serene ambient typography canvases.
+ * Zero idle infinite animations once loaded -> silky 120Hz feed scrolling.
  */
 @Composable
 fun BableMediaView(
@@ -133,39 +131,46 @@ fun BableMediaView(
     textTitle: String? = null,
 ) {
     val tokens = BableThemeTokens.colors
-    val colorFilter = when (filterTag) {
-        "Mono" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-        "Soft Pearl" -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    1.04f, 0f, 0f, 0f, 6f,
-                    0f, 1.02f, 0f, 0f, 4f,
-                    0f, 0f, 1.08f, 0f, 10f,
-                    0f, 0f, 0f, 1f, 0f,
+    val colorFilter = remember(filterTag) {
+        when (filterTag) {
+            "Mono" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+            "Soft Pearl" -> ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        1.04f, 0f, 0f, 0f, 6f,
+                        0f, 1.02f, 0f, 0f, 4f,
+                        0f, 0f, 1.08f, 0f, 10f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
                 ),
-            ),
-        )
-        "Warm Dusk" -> ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    1.08f, 0f, 0f, 0f, 8f,
-                    0f, 1.00f, 0f, 0f, 2f,
-                    0f, 0f, 0.94f, 0f, 4f,
-                    0f, 0f, 0f, 1f, 0f,
+            )
+            "Warm Dusk" -> ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        1.08f, 0f, 0f, 0f, 8f,
+                        0f, 1.00f, 0f, 0f, 2f,
+                        0f, 0f, 0.94f, 0f, 4f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
                 ),
-            ),
-        )
-        else -> null
+            )
+            else -> null
+        }
     }
 
     val context = LocalContext.current
-    val shimmerBrush = rememberBableShimmerBrush()
 
     when (media) {
         is MediaSource.Drawable -> {
-            Box(modifier = modifier.background(shimmerBrush)) {
-                Image(
-                    painter = painterResource(id = media.resId),
+            val request = remember(media.resId, context) {
+                ImageRequest.Builder(context)
+                    .data(media.resId)
+                    .crossfade(140)
+                    .build()
+            }
+            Box(modifier = modifier.background(tokens.surfaceSubtle)) {
+                AsyncImage(
+                    model = request,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     colorFilter = colorFilter,
@@ -174,34 +179,33 @@ fun BableMediaView(
             }
         }
         is MediaSource.ContentUri -> {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
+            val request = remember(media.uriString, context) {
+                ImageRequest.Builder(context)
                     .data(media.uriString)
-                    .crossfade(220)
-                    .build(),
+                    .crossfade(180)
+                    .build()
+            }
+            SubcomposeAsyncImage(
+                model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 colorFilter = colorFilter,
                 loading = {
+                    val shimmerBrush = rememberBableShimmerBrush()
                     Box(modifier = Modifier.fillMaxSize().background(shimmerBrush))
                 },
                 modifier = modifier,
             )
         }
         is MediaSource.AmbientCanvas -> {
-            val start = if (tokens.isDark) {
-                Color(0xFF26233A)
-            } else {
-                Color(media.startColorHex)
-            }
-            val end = if (tokens.isDark) {
-                Color(0xFF332949)
-            } else {
-                Color(media.endColorHex)
+            val brush = remember(tokens.isDark, media.startColorHex, media.endColorHex) {
+                val start = if (tokens.isDark) Color(0xFF26233A) else Color(media.startColorHex)
+                val end = if (tokens.isDark) Color(0xFF332949) else Color(media.endColorHex)
+                Brush.linearGradient(listOf(start, end))
             }
             Box(
                 modifier = modifier
-                    .background(Brush.linearGradient(listOf(start, end)))
+                    .background(brush)
                     .padding(horizontal = 24.dp, vertical = 28.dp),
                 contentAlignment = Alignment.Center,
             ) {

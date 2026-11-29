@@ -100,7 +100,7 @@ fun BableBottomNavigationBar(
 
                 val pillWidth by animateDpAsState(
                     targetValue = if (isSelected) 52.dp else 36.dp,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
                     label = "pill_w_${tab.name}",
                 )
                 val pillBg by animateColorAsState(
@@ -112,9 +112,9 @@ fun BableBottomNavigationBar(
                     label = "pill_bg_${tab.name}",
                 )
 
-                val iconLift by animateDpAsState(
+                val iconLiftState = animateDpAsState(
                     targetValue = if (isSelected && !isCreate) (-2).dp else 0.dp,
-                    animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
                     label = "lift_${tab.name}",
                 )
 
@@ -142,7 +142,7 @@ fun BableBottomNavigationBar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .graphicsLayer { translationY = iconLift.toPx() }
+                            .graphicsLayer { translationY = iconLiftState.value.toPx() }
                             .bableNotificationPulse(
                                 active = hasUnreadMsg && !isSelected,
                                 color = glow.notificationGlow,

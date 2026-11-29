@@ -24,102 +24,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 
 /**
- * Centralized high-refresh-rate (60/90/120Hz) motion specs for Bable.
- * Prefers GPU transform and opacity animations, respects system reduced-motion settings.
+ * Root-level reduced motion token provided once by BableTheme.
+ * Eliminates repeated Binder IPC calls to Settings.Global during scrolling.
  */
-object BableMotion {
-    const val FAST_MS = 160
-    const val STANDARD_MS = 260
-    const val EMPHASIZED_MS = 320
+val LocalReducedMotion = staticCompositionLocalOf { false }
 
-    val iconSpring = spring<Float>(
-        dampingRatio = 0.62f,
-        stiffness = Spring.StiffnessMedium,
-    )
-
-    val subtleSpring = spring<Float>(
-        dampingRatio = 0.82f,
-        stiffness = Spring.StiffnessMediumLow,
-    )
-
-    fun screenPushEnter(reducedMotion: Boolean): EnterTransition =
-        if (reducedMotion) {
-            fadeIn(tween(120))
-        } else {
-            slideInHorizontally(
-                animationSpec = tween(STANDARD_MS, easing = FastOutSlowInEasing),
-                initialOffsetX = { (it * 0.28f).toInt() },
-            ) + fadeIn(tween(200, easing = LinearOutSlowInEasing))
-        }
-
-    fun screenPushExit(reducedMotion: Boolean): ExitTransition =
-        if (reducedMotion) {
-            fadeOut(tween(120))
-        } else {
-            slideOutHorizontally(
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                targetOffsetX = { (it * 0.25f).toInt() },
-            ) + fadeOut(tween(180))
-        }
-
-    fun modalExpandEnter(reducedMotion: Boolean): EnterTransition =
-        if (reducedMotion) {
-            fadeIn(tween(120))
-        } else {
-            scaleIn(
-                initialScale = 0.92f,
-                animationSpec = tween(STANDARD_MS, easing = FastOutSlowInEasing),
-            ) + fadeIn(tween(200))
-        }
-
-    fun modalExpandExit(reducedMotion: Boolean): ExitTransition =
-        if (reducedMotion) {
-            fadeOut(tween(120))
-        } else {
-            scaleOut(
-                targetScale = 0.94f,
-                animationSpec = tween(200, easing = FastOutSlowInEasing),
-            ) + fadeOut(tween(170))
-        }
-
-    fun pulseEnter(reducedMotion: Boolean): EnterTransition =
-        if (reducedMotion) {
-            fadeIn(tween(120))
-        } else {
-            scaleIn(
-                initialScale = 0.86f,
-                animationSpec = tween(EMPHASIZED_MS, easing = FastOutSlowInEasing),
-            ) + fadeIn(tween(220))
-        }
-
-    fun pulseExit(reducedMotion: Boolean): ExitTransition =
-        if (reducedMotion) {
-            fadeOut(tween(120))
-        } else {
-            scaleOut(
-                targetScale = 0.90f,
-                animationSpec = tween(200, easing = FastOutSlowInEasing),
-            ) + fadeOut(tween(180))
-        }
-
-    fun sheetSlideEnter(reducedMotion: Boolean): EnterTransition =
-        if (reducedMotion) fadeIn(tween(120))
-        else slideInVertically(tween(STANDARD_MS, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(200))
-
-    fun sheetSlideExit(reducedMotion: Boolean): ExitTransition =
-        if (reducedMotion) fadeOut(tween(120))
-        else slideOutVertically(tween(200)) { it / 4 } + fadeOut(tween(160))
-}
-
+/**
+ * Computes system reduced-motion preference once at the theme root.
+ */
 @Composable
-fun rememberReducedMotion(): Boolean {
+fun rememberSystemReducedMotion(): Boolean {
     val context = LocalContext.current
     return remember(context) {
         runCatching {
@@ -134,26 +57,135 @@ fun rememberReducedMotion(): Boolean {
 }
 
 /**
- * Tactile spring-scale feedback on press without consuming click gestures.
+ * Centralized iOS-grade 60/90/120Hz spring motion specs for Bable.
+ * Prefers critically-damped springs and GPU-only transform/opacity animations for zero jitter.
+ */
+object BableMotion {
+    const val FAST_MS = 140
+    const val STANDARD_MS = 240
+    const val EMPHASIZED_MS = 300
+
+    /** Crisp iOS-like navigation push spring (silky deceleration, zero wobble). */
+    val iosPushOffsetSpec = spring<IntOffset>(
+        dampingRatio = 0.94f,
+        stiffness = 420f,
+    )
+
+    val iosScaleSpring = spring<Float>(
+        dampingRatio = 0.88f,
+        stiffness = 440f,
+    )
+
+    val iconSpring = spring<Float>(
+        dampingRatio = 0.72f,
+        stiffness = 520f,
+    )
+
+    val subtleSpring = spring<Float>(
+        dampingRatio = 0.86f,
+        stiffness = 360f,
+    )
+
+    val cutePopSpring = spring<Float>(
+        dampingRatio = 0.56f,
+        stiffness = 380f,
+    )
+
+    fun screenPushEnter(reducedMotion: Boolean): EnterTransition =
+        if (reducedMotion) {
+            fadeIn(tween(100))
+        } else {
+            slideInHorizontally(
+                animationSpec = iosPushOffsetSpec,
+                initialOffsetX = { (it * 0.24f).toInt() },
+            ) + fadeIn(tween(160, easing = LinearOutSlowInEasing))
+        }
+
+    fun screenPushExit(reducedMotion: Boolean): ExitTransition =
+        if (reducedMotion) {
+            fadeOut(tween(100))
+        } else {
+            slideOutHorizontally(
+                animationSpec = spring(dampingRatio = 0.96f, stiffness = 480f),
+                targetOffsetX = { (it * 0.24f).toInt() },
+            ) + fadeOut(tween(150, easing = FastOutSlowInEasing))
+        }
+
+    fun modalExpandEnter(reducedMotion: Boolean): EnterTransition =
+        if (reducedMotion) {
+            fadeIn(tween(100))
+        } else {
+            scaleIn(
+                initialScale = 0.94f,
+                animationSpec = iosScaleSpring,
+            ) + fadeIn(tween(160))
+        }
+
+    fun modalExpandExit(reducedMotion: Boolean): ExitTransition =
+        if (reducedMotion) {
+            fadeOut(tween(100))
+        } else {
+            scaleOut(
+                targetScale = 0.95f,
+                animationSpec = spring(dampingRatio = 0.94f, stiffness = 480f),
+            ) + fadeOut(tween(140))
+        }
+
+    fun pulseEnter(reducedMotion: Boolean): EnterTransition =
+        if (reducedMotion) {
+            fadeIn(tween(100))
+        } else {
+            scaleIn(
+                initialScale = 0.88f,
+                animationSpec = iosScaleSpring,
+            ) + fadeIn(tween(180))
+        }
+
+    fun pulseExit(reducedMotion: Boolean): ExitTransition =
+        if (reducedMotion) {
+            fadeOut(tween(100))
+        } else {
+            scaleOut(
+                targetScale = 0.91f,
+                animationSpec = spring(dampingRatio = 0.94f, stiffness = 480f),
+            ) + fadeOut(tween(150))
+        }
+
+    fun sheetSlideEnter(reducedMotion: Boolean): EnterTransition =
+        if (reducedMotion) fadeIn(tween(100))
+        else slideInVertically(iosPushOffsetSpec) { it / 5 } + fadeIn(tween(170))
+
+    fun sheetSlideExit(reducedMotion: Boolean): ExitTransition =
+        if (reducedMotion) fadeOut(tween(100))
+        else slideOutVertically(spring(dampingRatio = 0.95f, stiffness = 460f)) { it / 5 } + fadeOut(tween(140))
+}
+
+@Composable
+fun rememberReducedMotion(): Boolean = LocalReducedMotion.current
+
+/**
+ * Tactile iOS-like spring-scale feedback on press using deferred graphicsLayer reads (zero recompositions).
  */
 fun Modifier.bablePressScale(
     pressedScale: Float = 0.96f,
     enabled: Boolean = true,
 ): Modifier = composed {
-    val reducedMotion = rememberReducedMotion()
+    val reducedMotion = LocalReducedMotion.current
+    if (!enabled || reducedMotion) return@composed this
+
     var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled && !reducedMotion) pressedScale else 1f,
+    val scaleState = animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
         animationSpec = BableMotion.iconSpring,
         label = "press_scale",
     )
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
         }
-        .pointerInput(enabled) {
-            if (!enabled) return@pointerInput
+        .pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     awaitFirstDown(requireUnconsumed = false)
