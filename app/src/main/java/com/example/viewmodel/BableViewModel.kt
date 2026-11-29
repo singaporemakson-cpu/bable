@@ -33,6 +33,7 @@ import com.example.data.service.NotificationService
 import com.example.data.service.PostService
 import com.example.data.service.ProfileService
 import com.example.data.service.RelationshipService
+import com.example.ui.theme.GlowIntensity
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -493,6 +494,10 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { preferencesRepo.setThemeMode(mode) }
+    }
+
+    fun setGlowIntensity(intensity: GlowIntensity) {
+        viewModelScope.launch { preferencesRepo.setGlowIntensity(intensity) }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {

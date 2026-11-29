@@ -43,12 +43,16 @@ import com.example.data.model.MediaSource
 import com.example.data.model.RelationshipInfo
 import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
-import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.bableAmbientAura
+import com.example.ui.theme.bableInteractiveLight
+import com.example.ui.theme.bableLuminousEdge
+import com.example.ui.theme.bableNotificationPulse
+import com.example.ui.theme.rememberLuminousTextBrush
 
 /**
- * Minimalist Bable brand mark combining a cute dimensional double-sync orb with refined typography.
+ * Minimalist Bable brand mark combining a cute luminous double-sync orb with refined gradient-kissed typography.
  */
 @Composable
 fun BableBrandMark(
@@ -56,13 +60,27 @@ fun BableBrandMark(
     showTagline: Boolean = false,
 ) {
     val tokens = BableThemeTokens.colors
+    val glow = BableThemeTokens.glow
+    val brandTextBrush = rememberLuminousTextBrush(accent = tokens.primary)
+
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Canvas(modifier = Modifier.size(26.dp)) {
+        Canvas(modifier = Modifier.size(28.dp)) {
             val s = size.minDimension
+            // Soft cosmic halo behind the synced twin orbs
+            val haloAlpha = glow.scaledAlpha(if (tokens.isDark) 0.30f else 0.20f, 0.38f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(glow.ambientPrimary.copy(alpha = haloAlpha), Color.Transparent),
+                    center = Offset(s * 0.50f, s * 0.52f),
+                    radius = s * 0.64f,
+                ),
+                radius = s * 0.64f,
+                center = Offset(s * 0.50f, s * 0.52f),
+            )
             // Twin dimensional synced orbs
             drawCircle(
                 brush = Brush.radialGradient(
@@ -86,8 +104,10 @@ fun BableBrandMark(
         Column {
             Text(
                 text = "Bable",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = tokens.textPrimary,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    brush = brandTextBrush,
+                ),
             )
             if (showTagline) {
                 Text(
@@ -224,8 +244,19 @@ fun RelationshipPill(
 
     Row(
         modifier = modifier
+            .bableAmbientAura(
+                active = showLinked,
+                color = tokens.accentRose,
+                spread = 10.dp,
+                alphaMultiplier = 0.55f,
+            )
             .clip(RoundedCornerShape(BableRadii.pill))
             .background(tokens.primarySoft.copy(alpha = 0.72f))
+            .bableLuminousEdge(
+                cornerRadius = BableRadii.pill,
+                active = showLinked,
+                accentColor = if (showLinked) tokens.accentRose else tokens.primary,
+            )
             .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.pill))
             .then(
                 if (showLinked && linkedId != null && onLinkedUserClick != null) {
@@ -273,25 +304,63 @@ fun BablePillButton(
     modifier: Modifier = Modifier,
     filled: Boolean = true,
     enabled: Boolean = true,
+    destructive: Boolean = false,
 ) {
     val tokens = BableThemeTokens.colors
+    val glow = BableThemeTokens.glow
     val bg = when {
         !enabled -> tokens.surfaceSubtle
+        destructive -> tokens.accentRoseSoft
         filled -> tokens.primary
         else -> tokens.surfaceElevated
     }
     val content = when {
         !enabled -> tokens.textTertiary
+        destructive -> tokens.accentRose
         filled -> tokens.onPrimary
         else -> tokens.textPrimary
     }
+    // Primary filled buttons get a restrained, distinctive glow; secondary stays clean; destructive never glows
+    val restingGlow = if (filled && enabled && !destructive) {
+        if (tokens.isDark) 0.22f else 0.15f
+    } else {
+        0f
+    }
+    val touchGlowColor = if (destructive) Color.Transparent else glow.interactiveGlow
+
     Box(
         modifier = modifier
-            .bablePressScale(pressedScale = 0.96f, enabled = enabled)
+            .bableInteractiveLight(
+                glowColor = touchGlowColor,
+                pressedScale = 0.96f,
+                enabled = enabled,
+                restingGlowAlpha = restingGlow,
+                spread = 14.dp,
+            )
             .clip(RoundedCornerShape(BableRadii.pill))
-            .background(bg)
+            .background(
+                if (filled && enabled && !destructive) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            tokens.primary,
+                            tokens.primary.copy(alpha = 0.92f),
+                        ),
+                    )
+                } else {
+                    Brush.verticalGradient(listOf(bg, bg))
+                },
+            )
             .then(
-                if (!filled) Modifier.border(1.dp, tokens.border, RoundedCornerShape(BableRadii.pill)) else Modifier,
+                when {
+                    destructive -> Modifier.border(1.dp, tokens.accentRose.copy(alpha = 0.35f), RoundedCornerShape(BableRadii.pill))
+                    filled && enabled -> Modifier.bableLuminousEdge(
+                        cornerRadius = BableRadii.pill,
+                        active = true,
+                        accentColor = Color.White.copy(alpha = if (tokens.isDark) 0.45f else 0.72f),
+                    )
+                    !filled -> Modifier.border(1.dp, tokens.border, RoundedCornerShape(BableRadii.pill))
+                    else -> Modifier
+                },
             )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 11.dp),
@@ -316,9 +385,22 @@ fun BableIconCircleButton(
     badgeCount: Int = 0,
 ) {
     val tokens = BableThemeTokens.colors
+    val glow = BableThemeTokens.glow
+    val hasAlert = badgeCount > 0
+
     Box(
         modifier = modifier
-            .bablePressScale(pressedScale = 0.91f)
+            .bableInteractiveLight(
+                glowColor = if (hasAlert) glow.notificationGlow else glow.interactiveGlow,
+                pressedScale = 0.91f,
+                restingGlowAlpha = if (selected) 0.16f else 0f,
+                spread = 10.dp,
+            )
+            .bableNotificationPulse(
+                active = hasAlert,
+                color = glow.notificationGlow,
+                spread = 6.dp,
+            )
             .size(48.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
@@ -328,21 +410,33 @@ fun BableIconCircleButton(
             modifier = Modifier
                 .size(38.dp)
                 .clip(CircleShape)
-                .background(tokens.surfaceElevated),
+                .background(tokens.surfaceElevated)
+                .bableLuminousEdge(
+                    cornerRadius = 19.dp,
+                    active = selected || hasAlert,
+                    accentColor = if (hasAlert) glow.notificationGlow else glow.luminousEdge,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             BableDimensionalIcon(
                 type = icon,
                 size = 20.dp,
                 selected = selected,
+                luminousHint = hasAlert,
                 contentDescription = contentDescription,
             )
         }
-        if (badgeCount > 0) {
+        if (hasAlert) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 6.dp, end = 6.dp)
+                    .bableAmbientAura(
+                        active = true,
+                        color = tokens.accentRose,
+                        spread = 6.dp,
+                        alphaMultiplier = 1.15f,
+                    )
                     .size(10.dp)
                     .clip(CircleShape)
                     .background(tokens.accentRose)
@@ -357,6 +451,12 @@ fun VerifiedBeingDot(modifier: Modifier = Modifier) {
     val tokens = BableThemeTokens.colors
     Box(
         modifier = modifier
+            .bableAmbientAura(
+                active = true,
+                color = tokens.primary,
+                spread = 5.dp,
+                alphaMultiplier = 0.55f,
+            )
             .size(15.dp)
             .clip(CircleShape)
             .background(tokens.primarySoft),

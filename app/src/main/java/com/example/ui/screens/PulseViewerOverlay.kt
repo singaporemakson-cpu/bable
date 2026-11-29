@@ -75,6 +75,8 @@ import com.example.ui.icons.BableIconType
 import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.bableInteractiveLight
+import com.example.ui.theme.bableLuminousEdge
 import kotlinx.coroutines.delay
 
 /**
@@ -424,6 +426,11 @@ fun PulseViewerOverlay(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(BableRadii.pill))
                         .background(Color.White.copy(alpha = 0.16f))
+                        .bableLuminousEdge(
+                            cornerRadius = BableRadii.pill,
+                            active = replyText.isNotEmpty(),
+                            accentColor = Color(0xFFA996FF),
+                        )
                         .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(BableRadii.pill))
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -451,7 +458,13 @@ fun PulseViewerOverlay(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .bablePressScale(0.90f)
+                            .bableInteractiveLight(
+                                glowColor = Color(0xFFA996FF),
+                                pressedScale = 0.90f,
+                                enabled = replyText.isNotBlank(),
+                                restingGlowAlpha = if (replyText.isNotBlank()) 0.28f else 0f,
+                                spread = 10.dp,
+                            )
                             .clip(CircleShape)
                             .background(if (replyText.isNotBlank()) Color(0xFFA996FF) else Color.White.copy(alpha = 0.12f))
                             .clickable(enabled = replyText.isNotBlank()) {

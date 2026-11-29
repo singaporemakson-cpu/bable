@@ -61,11 +61,16 @@ import com.example.ui.components.DiscoverGridSkeleton
 import com.example.ui.components.NetworkErrorRetryCard
 import com.example.ui.components.VerifiedBeingDot
 import com.example.ui.components.formatCompactCount
+import androidx.compose.ui.focus.onFocusChanged
 import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
-import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.bableAmbientAura
+import com.example.ui.theme.bableCosmicBackdrop
+import com.example.ui.theme.bableInteractiveLight
+import com.example.ui.theme.bableLuminousEdge
+import com.example.ui.theme.rememberLuminousTextBrush
 import kotlinx.coroutines.delay
 
 @Composable
@@ -84,7 +89,10 @@ fun DiscoverScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = BableThemeTokens.colors
+    val glow = BableThemeTokens.glow
+    val headingBrush = rememberLuminousTextBrush(accent = glow.discoverGlow)
     var searchQuery by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf(DiscoverCategory.ALL) }
     var isSearching by remember { mutableStateOf(false) }
 
@@ -130,6 +138,11 @@ fun DiscoverScreen(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background)
+            .bableCosmicBackdrop(
+                primaryTint = glow.discoverGlow,
+                secondaryTint = glow.ambientPrimary,
+                alphaScale = 1.0f,
+            )
             .statusBarsPadding()
             .testTag("discover_screen"),
         contentPadding = PaddingValues(bottom = 28.dp),
@@ -149,19 +162,34 @@ fun DiscoverScreen(
                 ) {
                     Text(
                         text = "Discover",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = tokens.textPrimary,
+                        style = MaterialTheme.typography.headlineMedium.copy(brush = headingBrush),
                     )
                     AnimatedVisibility(visible = connectivityState != ConnectivityBannerState.ONLINE) {
                         ConnectivityStatusPill(state = connectivityState)
                     }
                 }
+                val searchLit = searchFocused || searchQuery.isNotEmpty()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bableAmbientAura(
+                            active = searchLit,
+                            color = glow.discoverGlow,
+                            spread = 10.dp,
+                            alphaMultiplier = 0.70f,
+                        )
                         .clip(RoundedCornerShape(BableRadii.pill))
                         .background(tokens.surface)
-                        .border(1.dp, tokens.border, RoundedCornerShape(BableRadii.pill))
+                        .bableLuminousEdge(
+                            cornerRadius = BableRadii.pill,
+                            active = searchLit,
+                            accentColor = glow.discoverGlow,
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (searchLit) tokens.primary.copy(alpha = 0.55f) else tokens.border,
+                            shape = RoundedCornerShape(BableRadii.pill),
+                        )
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -169,7 +197,7 @@ fun DiscoverScreen(
                     BableDimensionalIcon(
                         type = BableIconType.SEARCH,
                         size = 19.dp,
-                        selected = searchQuery.isNotEmpty(),
+                        selected = searchLit,
                     )
                     BasicTextField(
                         value = searchQuery,
@@ -179,6 +207,7 @@ fun DiscoverScreen(
                         cursorBrush = SolidColor(tokens.primary),
                         modifier = Modifier
                             .weight(1f)
+                            .onFocusChanged { searchFocused = it.isFocused }
                             .testTag("discover_search_input"),
                         decorationBox = { inner ->
                             if (searchQuery.isEmpty()) {
@@ -213,10 +242,20 @@ fun DiscoverScreen(
                     val selected = category == selectedCategory
                     Box(
                         modifier = Modifier
-                            .bablePressScale(0.94f)
+                            .bableInteractiveLight(
+                                glowColor = glow.discoverGlow,
+                                pressedScale = 0.94f,
+                                restingGlowAlpha = if (selected) 0.18f else 0f,
+                                spread = 10.dp,
+                            )
                             .testTag("category_${category.name.lowercase()}")
                             .clip(RoundedCornerShape(BableRadii.pill))
                             .background(if (selected) tokens.primary else tokens.surface)
+                            .bableLuminousEdge(
+                                cornerRadius = BableRadii.pill,
+                                active = selected,
+                                accentColor = if (selected) Color.White.copy(alpha = 0.55f) else glow.discoverGlow,
+                            )
                             .border(
                                 1.dp,
                                 if (selected) tokens.primary else tokens.border,
@@ -379,9 +418,14 @@ private fun SuggestedBeingCard(
     Column(
         modifier = Modifier
             .width(152.dp)
-            .bablePressScale(0.96f)
+            .bableInteractiveLight(
+                glowColor = user.being.bodyColor,
+                pressedScale = 0.96f,
+                spread = 10.dp,
+            )
             .clip(RoundedCornerShape(BableRadii.lg))
             .background(tokens.surface)
+            .bableLuminousEdge(cornerRadius = BableRadii.lg)
             .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
             .clickable(onClick = onOpenProfile)
             .padding(14.dp),
@@ -392,6 +436,7 @@ private fun SuggestedBeingCard(
             size = 56.dp,
             showOnlineDot = user.isOnline,
             animateFloat = true,
+            personalAtmosphere = true,
             contentDescription = user.displayName,
         )
         Spacer(Modifier.height(10.dp))
@@ -445,10 +490,15 @@ private fun DiscoverPostTile(
     val media = post.mediaItems.firstOrNull()
     Box(
         modifier = modifier
-            .bablePressScale(0.97f)
+            .bableInteractiveLight(
+                glowColor = tokens.primary,
+                pressedScale = 0.97f,
+                spread = 10.dp,
+            )
             .aspectRatio(aspectRatio)
             .clip(RoundedCornerShape(BableRadii.lg))
             .background(tokens.surfaceElevated)
+            .bableLuminousEdge(cornerRadius = BableRadii.lg)
             .clickable(onClick = onClick),
     ) {
         if (media != null) {

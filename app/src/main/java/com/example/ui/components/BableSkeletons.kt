@@ -40,18 +40,19 @@ import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
 
 /**
- * Subtle shimmer brush calibrated for Bable's warm light and deep charcoal dark themes.
+ * Subtle cosmic-lit shimmer brush calibrated for Bable's warm light and velvety dark themes.
  * Automatically degrades to a calm static tone when reduced motion is enabled.
  */
 @Composable
 fun rememberBableShimmerBrush(): Brush {
     val tokens = BableThemeTokens.colors
     val reducedMotion = rememberReducedMotion()
-    val base = if (tokens.isDark) Color(0xFF262535) else Color(0xFFECE9F5)
-    val highlight = if (tokens.isDark) Color(0xFF34324A) else Color(0xFFF7F5FC)
+    val base = if (tokens.isDark) Color(0xFF232234) else Color(0xFFECE9F5)
+    val midGlow = if (tokens.isDark) Color(0xFF343150) else Color(0xFFF6F2FF)
+    val peak = if (tokens.isDark) Color(0xFF3F3A60) else Color(0xFFFAF8FF)
 
     if (reducedMotion) {
-        return Brush.linearGradient(listOf(base, base))
+        return Brush.linearGradient(listOf(base, midGlow))
     }
 
     val transition = rememberInfiniteTransition(label = "bable_shimmer")
@@ -59,16 +60,16 @@ fun rememberBableShimmerBrush(): Brush {
         initialValue = -320f,
         targetValue = 980f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            animation = tween(durationMillis = 1300, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "shimmer_x",
     )
 
     return Brush.linearGradient(
-        colors = listOf(base, highlight, base),
+        colors = listOf(base, midGlow, peak, midGlow, base),
         start = Offset(shift, 0f),
-        end = Offset(shift + 360f, 180f),
+        end = Offset(shift + 380f, 180f),
     )
 }
 

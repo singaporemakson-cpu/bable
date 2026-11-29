@@ -18,7 +18,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val bableViewModel: BableViewModel = viewModel()
             val prefs by bableViewModel.appPreferences.collectAsStateWithLifecycle()
-            BableTheme(themeMode = prefs.themeMode) {
+            BableTheme(
+                themeMode = prefs.themeMode,
+                glowIntensity = prefs.glowIntensity,
+            ) {
                 BableApp(viewModel = bableViewModel)
             }
         }

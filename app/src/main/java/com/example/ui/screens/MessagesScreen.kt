@@ -78,11 +78,20 @@ import com.example.ui.components.ConnectivityStatusPill
 import com.example.ui.components.ConversationListSkeleton
 import com.example.ui.components.DigitalBeingAvatar
 import com.example.ui.components.NetworkErrorRetryCard
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
 import com.example.ui.motion.bablePressScale
+import com.example.ui.motion.rememberReducedMotion
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.bableAmbientAura
+import com.example.ui.theme.bableCosmicBackdrop
+import com.example.ui.theme.bableInteractiveLight
+import com.example.ui.theme.bableLuminousEdge
+import com.example.ui.theme.bableNotificationPulse
+import com.example.ui.theme.rememberLuminousTextBrush
 import kotlinx.coroutines.delay
 
 @Composable
@@ -99,7 +108,10 @@ fun MessagesScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = BableThemeTokens.colors
+    val glow = BableThemeTokens.glow
+    val headingBrush = rememberLuminousTextBrush(accent = tokens.primary)
     var searchQuery by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
 
     val activeBeings = remember(users, currentUserId) {
         users.values.filter { it.id != currentUserId && it.isOnline }
@@ -120,6 +132,7 @@ fun MessagesScreen(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background)
+            .bableCosmicBackdrop(alphaScale = 0.85f)
             .statusBarsPadding()
             .testTag("messages_screen"),
         contentPadding = PaddingValues(bottom = 24.dp),
@@ -138,24 +151,39 @@ fun MessagesScreen(
                 ) {
                     Text(
                         text = "Messages",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = tokens.textPrimary,
+                        style = MaterialTheme.typography.headlineMedium.copy(brush = headingBrush),
                     )
                     AnimatedVisibility(visible = connectivityState != ConnectivityBannerState.ONLINE) {
                         ConnectivityStatusPill(state = connectivityState)
                     }
                 }
+                val searchLit = searchFocused || searchQuery.isNotEmpty()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bableAmbientAura(
+                            active = searchLit,
+                            color = glow.selectedGlow,
+                            spread = 9.dp,
+                            alphaMultiplier = 0.65f,
+                        )
                         .clip(RoundedCornerShape(BableRadii.pill))
                         .background(tokens.surface)
-                        .border(1.dp, tokens.border, RoundedCornerShape(BableRadii.pill))
+                        .bableLuminousEdge(
+                            cornerRadius = BableRadii.pill,
+                            active = searchLit,
+                            accentColor = glow.selectedGlow,
+                        )
+                        .border(
+                            1.dp,
+                            if (searchLit) tokens.primary.copy(alpha = 0.50f) else tokens.border,
+                            RoundedCornerShape(BableRadii.pill),
+                        )
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    BableDimensionalIcon(type = BableIconType.SEARCH, size = 18.dp, selected = searchQuery.isNotEmpty())
+                    BableDimensionalIcon(type = BableIconType.SEARCH, size = 18.dp, selected = searchLit)
                     BasicTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -164,6 +192,7 @@ fun MessagesScreen(
                         cursorBrush = SolidColor(tokens.primary),
                         modifier = Modifier
                             .weight(1f)
+                            .onFocusChanged { searchFocused = it.isFocused }
                             .testTag("messages_search_input"),
                         decorationBox = { inner ->
                             if (searchQuery.isEmpty()) {
@@ -236,9 +265,11 @@ fun MessagesScreen(
             items(filteredConversations, key = { it.id }) { conv ->
                 val participant = users[conv.participantId] ?: return@items
                 val last = conv.lastMessage
+                val hasUnread = conv.unreadCount > 0
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(if (hasUnread) tokens.primarySoft.copy(alpha = if (tokens.isDark) 0.22f else 0.34f) else Color.Transparent)
                         .testTag("conversation_${conv.id}")
                         .clickable { onOpenConversation(conv.id) }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -260,14 +291,14 @@ fun MessagesScreen(
                             Text(
                                 text = participant.displayName,
                                 style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = if (conv.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold,
+                                    fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
                                 ),
                                 color = tokens.textPrimary,
                             )
                             Text(
                                 text = last?.timestampLabel ?: "",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (conv.unreadCount > 0) tokens.primary else tokens.textTertiary,
+                                color = if (hasUnread) tokens.primary else tokens.textTertiary,
                             )
                         }
                         Spacer(Modifier.height(3.dp))
@@ -290,11 +321,17 @@ fun MessagesScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (conv.unreadCount > 0) {
+                            if (hasUnread) {
                                 Spacer(Modifier.width(8.dp))
                                 Box(
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .bableAmbientAura(
+                                            active = true,
+                                            color = tokens.primary,
+                                            spread = 7.dp,
+                                            alphaMultiplier = 0.95f,
+                                        )
+                                        .size(21.dp)
                                         .clip(CircleShape)
                                         .background(tokens.primary),
                                     contentAlignment = Alignment.Center,
@@ -586,7 +623,16 @@ fun ChatDetailScreen(
                     Box(
                         modifier = Modifier
                             .size(42.dp)
-                            .bablePressScale(0.90f)
+                            .bableNotificationPulse(
+                                active = isRecordingVoice,
+                                color = tokens.accentRose,
+                                spread = 8.dp,
+                            )
+                            .bableInteractiveLight(
+                                glowColor = if (isRecordingVoice) tokens.accentRose else tokens.primary,
+                                pressedScale = 0.90f,
+                                spread = 8.dp,
+                            )
                             .clip(CircleShape)
                             .background(if (isRecordingVoice) tokens.accentRose else tokens.surfaceElevated)
                             .clickable { isRecordingVoice = !isRecordingVoice },
@@ -604,10 +650,20 @@ fun ChatDetailScreen(
                     Box(
                         modifier = Modifier
                             .size(42.dp)
-                            .bablePressScale(0.90f)
+                            .bableInteractiveLight(
+                                glowColor = tokens.primary,
+                                pressedScale = 0.90f,
+                                restingGlowAlpha = 0.24f,
+                                spread = 11.dp,
+                            )
                             .testTag("chat_send_button")
                             .clip(CircleShape)
                             .background(tokens.primary)
+                            .bableLuminousEdge(
+                                cornerRadius = 21.dp,
+                                active = true,
+                                accentColor = Color.White.copy(alpha = 0.55f),
+                            )
                             .clickable {
                                 onSendText(inputText)
                                 inputText = ""
@@ -718,8 +774,15 @@ private fun MessageBubbleRow(
             Row(
                 modifier = Modifier
                     .padding(bottom = 6.dp)
+                    .bableAmbientAura(
+                        active = showReactionPicker,
+                        color = tokens.primary,
+                        spread = 9.dp,
+                        alphaMultiplier = 0.72f,
+                    )
                     .clip(RoundedCornerShape(BableRadii.pill))
                     .background(tokens.surfaceElevated)
+                    .bableLuminousEdge(cornerRadius = BableRadii.pill, active = true)
                     .border(1.dp, tokens.border, RoundedCornerShape(BableRadii.pill))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -729,6 +792,7 @@ private fun MessageBubbleRow(
                         text = emoji,
                         fontSize = 18.sp,
                         modifier = Modifier
+                            .bablePressScale(0.84f)
                             .clickable { onSelectReaction(emoji) }
                             .padding(2.dp),
                     )
@@ -750,7 +814,17 @@ private fun MessageBubbleRow(
                 .widthIn(max = 280.dp)
                 .clip(shape)
                 .background(bubbleBg)
-                .then(if (!isMe) Modifier.border(1.dp, tokens.borderSubtle, shape) else Modifier)
+                .then(
+                    if (isMe) {
+                        Modifier.bableLuminousEdge(
+                            cornerRadius = 20.dp,
+                            active = true,
+                            accentColor = Color.White.copy(alpha = if (tokens.isDark) 0.28f else 0.45f),
+                        )
+                    } else {
+                        Modifier.border(1.dp, tokens.borderSubtle, shape)
+                    },
+                )
                 .clickable(onClick = onTapBubble)
                 .padding(if (message.type == MessageType.IMAGE) 6.dp else 13.dp),
         ) {
@@ -854,7 +928,11 @@ private fun MessageBubbleRow(
                     }
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isMe && message.deliveryStatus == MessageDeliveryStatus.SENDING) tokens.primary else tokens.textTertiary,
+                color = when {
+                    isMe && message.deliveryStatus == MessageDeliveryStatus.SENDING -> tokens.primary
+                    isMe && message.deliveryStatus == MessageDeliveryStatus.SEEN -> tokens.accentMint
+                    else -> tokens.textTertiary
+                },
             )
         }
     }
@@ -863,17 +941,30 @@ private fun MessageBubbleRow(
 @Composable
 private fun TypingIndicatorBubble() {
     val tokens = BableThemeTokens.colors
-    val infinite = rememberInfiniteTransition(label = "typing")
-    val pulse by infinite.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(650, easing = LinearEasing), RepeatMode.Reverse),
-        label = "typing_alpha",
-    )
+    val reducedMotion = rememberReducedMotion()
+    val pulse = if (reducedMotion) {
+        0.75f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "typing")
+        val value by infinite.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(650, easing = LinearEasing), RepeatMode.Reverse),
+            label = "typing_alpha",
+        )
+        value
+    }
     Row(
         modifier = Modifier
+            .bableAmbientAura(
+                active = true,
+                color = tokens.primary,
+                spread = 8.dp,
+                alphaMultiplier = 0.55f,
+            )
             .clip(RoundedCornerShape(18.dp))
             .background(tokens.surface)
+            .bableLuminousEdge(cornerRadius = 18.dp, active = true)
             .border(1.dp, tokens.borderSubtle, RoundedCornerShape(18.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),

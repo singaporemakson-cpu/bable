@@ -33,6 +33,7 @@ private val BableShapes = Shapes(
 @Composable
 fun BableTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    glowIntensity: GlowIntensity = GlowIntensity.BALANCED,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -65,6 +66,11 @@ fun BableTheme(
         primarySoft = primarySoft,
         textPrimary = textPrimary,
         textSecondary = textSecondary,
+    )
+
+    val glowTokens = createBableGlowTokens(
+        colors = animatedTokens,
+        intensity = glowIntensity,
     )
 
     val colorScheme = if (useDark) {
@@ -119,7 +125,10 @@ fun BableTheme(
         }
     }
 
-    CompositionLocalProvider(LocalBableColors provides animatedTokens) {
+    CompositionLocalProvider(
+        LocalBableColors provides animatedTokens,
+        LocalBableGlow provides glowTokens,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = BableTypography,
@@ -132,4 +141,7 @@ fun BableTheme(
 object BableThemeTokens {
     val colors: BableColors
         @Composable get() = LocalBableColors.current
+
+    val glow: BableGlowTokens
+        @Composable get() = LocalBableGlow.current
 }

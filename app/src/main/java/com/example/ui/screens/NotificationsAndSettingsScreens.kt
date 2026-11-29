@@ -67,7 +67,12 @@ import com.example.ui.icons.BableIconType
 import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.GlowIntensity
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.bableAmbientAura
+import com.example.ui.theme.bableCosmicBackdrop
+import com.example.ui.theme.bableInteractiveLight
+import com.example.ui.theme.bableLuminousEdge
 
 @Composable
 fun NotificationsScreen(
@@ -86,10 +91,13 @@ fun NotificationsScreen(
     val todayItems = notifications.filter { it.group == NotificationGroup.TODAY }
     val earlierItems = notifications.filter { it.group == NotificationGroup.EARLIER }
 
+    val unreadCount = notifications.count { !it.isRead }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(tokens.background)
+            .bableCosmicBackdrop(alphaScale = 0.85f)
             .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("notifications_screen"),
@@ -115,6 +123,31 @@ fun NotificationsScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = tokens.textPrimary,
                 )
+                if (unreadCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .bableAmbientAura(
+                                active = true,
+                                color = tokens.accentRose,
+                                spread = 6.dp,
+                                alphaMultiplier = 0.85f,
+                            )
+                            .clip(RoundedCornerShape(BableRadii.pill))
+                            .background(tokens.accentRoseSoft)
+                            .bableLuminousEdge(
+                                cornerRadius = BableRadii.pill,
+                                active = true,
+                                accentColor = tokens.accentRose,
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "$unreadCount new",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.accentRose,
+                        )
+                    }
+                }
             }
             Text(
                 text = "Mark all read",
@@ -308,6 +341,7 @@ fun SettingsScreen(
     devNetworkProfile: NetworkSimulationProfile,
     onBack: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
+    onSelectGlowIntensity: (GlowIntensity) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onTogglePushAlerts: (Boolean) -> Unit,
     onSelectDevProfile: (NetworkSimulationProfile) -> Unit,
@@ -321,6 +355,7 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(tokens.background)
+            .bableCosmicBackdrop(alphaScale = 0.85f)
             .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("settings_screen"),
@@ -350,13 +385,14 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Theme Switcher
+            // Theme & Ambient Illumination Switcher
             item(key = "theme_section") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(BableRadii.lg))
                         .background(tokens.surface)
+                        .bableLuminousEdge(cornerRadius = BableRadii.lg)
                         .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -367,7 +403,7 @@ fun SettingsScreen(
                         color = tokens.textPrimary,
                     )
                     Text(
-                        text = "Choose how Bable's warm light and deep charcoal dark themes adapt to your device.",
+                        text = "Choose how Bable's luminous light and midnight cosmic dark themes adapt to your device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary,
                     )
@@ -380,7 +416,12 @@ fun SettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .bablePressScale(0.95f)
+                                    .bableInteractiveLight(
+                                        glowColor = tokens.primary,
+                                        pressedScale = 0.95f,
+                                        restingGlowAlpha = if (selected) 0.16f else 0f,
+                                        spread = 10.dp,
+                                    )
                                     .testTag("theme_mode_${mode.name.lowercase()}")
                                     .clip(RoundedCornerShape(BableRadii.pill))
                                     .background(if (selected) tokens.primary else tokens.surfaceElevated)
@@ -401,6 +442,59 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    HorizontalDivider(thickness = 0.6.dp, color = tokens.borderSubtle)
+
+                    Text(
+                        text = "Ambient Illumination",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tokens.textPrimary,
+                    )
+                    Text(
+                        text = "Tune the softness of Bable's contextual cosmic glow across icons, buttons, and avatars.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GlowIntensity.entries.forEach { tier ->
+                            val selected = preferences.glowIntensity == tier
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .bableInteractiveLight(
+                                        glowColor = tokens.primary,
+                                        pressedScale = 0.95f,
+                                        restingGlowAlpha = if (selected) 0.16f else 0f,
+                                        spread = 10.dp,
+                                    )
+                                    .testTag("glow_tier_${tier.name.lowercase()}")
+                                    .clip(RoundedCornerShape(BableRadii.pill))
+                                    .background(if (selected) tokens.primarySoft else tokens.surfaceElevated)
+                                    .bableLuminousEdge(
+                                        cornerRadius = BableRadii.pill,
+                                        active = selected,
+                                        accentColor = tokens.primary,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) tokens.primary else tokens.borderSubtle,
+                                        RoundedCornerShape(BableRadii.pill),
+                                    )
+                                    .clickable { onSelectGlowIntensity(tier) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = tier.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) tokens.primary else tokens.textPrimary,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -411,6 +505,7 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(BableRadii.lg))
                         .background(tokens.surface)
+                        .bableLuminousEdge(cornerRadius = BableRadii.lg)
                         .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),

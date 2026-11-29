@@ -101,6 +101,11 @@ import com.example.ui.icons.BableIconType
 import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.bableAmbientAura
+import com.example.ui.theme.bableCosmicBackdrop
+import com.example.ui.theme.bableInteractiveLight
+import com.example.ui.theme.bableLuminousEdge
+import com.example.ui.theme.bableLuminousTopHairline
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -166,6 +171,7 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background)
+            .bableCosmicBackdrop(alphaScale = 0.90f)
             .statusBarsPadding(),
     ) {
         // Minimal Compact Top Bar
@@ -355,8 +361,9 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bableLuminousTopHairline()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
+                    .padding(top = 6.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
@@ -881,23 +888,36 @@ fun FeedPostItem(
                 }
             }
 
-            // Double-Tap Dimensional Heart Burst
+            // Double-Tap Luminous Heart Burst
             androidx.compose.animation.AnimatedVisibility(
                 visible = showHeartBurst,
-                enter = fadeIn(tween(120)),
-                exit = fadeOut(tween(240)),
+                enter = fadeIn(tween(110)),
+                exit = fadeOut(tween(260)),
                 modifier = Modifier.align(Alignment.Center),
             ) {
-                BableDimensionalIcon(
-                    type = BableIconType.LIKE,
-                    size = 84.dp,
-                    selected = true,
-                    accentColor = tokens.accentRose,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = heartScale
-                        scaleY = heartScale
-                    },
-                )
+                Box(
+                    modifier = Modifier
+                        .size(116.dp)
+                        .bableAmbientAura(
+                            active = showHeartBurst,
+                            color = tokens.accentRose,
+                            spread = 22.dp,
+                            alphaMultiplier = 1.45f,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BableDimensionalIcon(
+                        type = BableIconType.LIKE,
+                        size = 84.dp,
+                        selected = true,
+                        accentColor = tokens.accentRose,
+                        glowMultiplier = 1.35f,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = heartScale
+                            scaleY = heartScale
+                        },
+                    )
+                }
             }
         }
 
@@ -934,7 +954,11 @@ fun FeedPostItem(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .bablePressScale(0.90f)
+                        .bableInteractiveLight(
+                            glowColor = tokens.primary,
+                            pressedScale = 0.90f,
+                            spread = 8.dp,
+                        )
                         .clip(CircleShape)
                         .clickable(onClick = onShare),
                     contentAlignment = Alignment.Center,
@@ -950,7 +974,12 @@ fun FeedPostItem(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .bablePressScale(0.90f)
+                    .bableInteractiveLight(
+                        glowColor = tokens.primary,
+                        pressedScale = 0.90f,
+                        restingGlowAlpha = if (post.isSaved) 0.18f else 0f,
+                        spread = 9.dp,
+                    )
                     .testTag("save_button_${post.id}")
                     .clip(CircleShape)
                     .clickable(onClick = onToggleSave),
@@ -1044,7 +1073,12 @@ private fun ActionMetricButton(
     val tokens = BableThemeTokens.colors
     Row(
         modifier = modifier
-            .bablePressScale(0.90f)
+            .bableInteractiveLight(
+                glowColor = accentColor,
+                pressedScale = 0.90f,
+                restingGlowAlpha = if (selected) 0.16f else 0f,
+                spread = 8.dp,
+            )
             .clip(RoundedCornerShape(BableRadii.pill))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -1226,7 +1260,13 @@ fun CommentsBottomSheet(
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .bablePressScale(0.90f)
+                        .bableInteractiveLight(
+                            glowColor = tokens.primary,
+                            pressedScale = 0.90f,
+                            enabled = draftComment.isNotBlank(),
+                            restingGlowAlpha = if (draftComment.isNotBlank()) 0.22f else 0f,
+                            spread = 9.dp,
+                        )
                         .testTag("send_comment_button")
                         .clip(CircleShape)
                         .background(if (draftComment.isNotBlank()) tokens.primary else tokens.surfaceSubtle)

@@ -50,7 +50,9 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.BeingAccessory
 import com.example.data.model.BeingExpression
 import com.example.data.model.DigitalBeingConfig
+import com.example.ui.motion.rememberReducedMotion
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.bableAmbientAura
 import kotlinx.coroutines.delay
 
 enum class PulseRingState {
@@ -62,7 +64,7 @@ enum class PulseRingState {
 /**
  * Bable's signature cute 3D-shaded Digital Being avatar renderer.
  * Features pearlescent clay shading, customizable accessories, expressive faces,
- * gentle floating breath animation, optional tap wiggle, and animated Pulse rings.
+ * gentle floating breath animation, restrained personal cosmic atmosphere, and luminous Pulse rings.
  */
 @Composable
 fun DigitalBeingAvatar(
@@ -74,10 +76,13 @@ fun DigitalBeingAvatar(
     showAddBadge: Boolean = false,
     animateFloat: Boolean = false,
     interactiveBounce: Boolean = false,
+    personalAtmosphere: Boolean = false,
     contentDescription: String? = "Digital being avatar",
     onClick: (() -> Unit)? = null,
 ) {
     val tokens = BableThemeTokens.colors
+    val glow = BableThemeTokens.glow
+    val reducedMotion = rememberReducedMotion()
     var bounceTrigger by remember { mutableStateOf(false) }
 
     LaunchedEffect(bounceTrigger) {
@@ -88,7 +93,7 @@ fun DigitalBeingAvatar(
     }
 
     val bounceScale by animateFloatAsState(
-        targetValue = if (bounceTrigger) 1.12f else 1f,
+        targetValue = if (bounceTrigger && !reducedMotion) 1.12f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -96,30 +101,54 @@ fun DigitalBeingAvatar(
         label = "being_bounce",
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "being_idle")
-    val floatOffset by infiniteTransition.animateFloat(
-        initialValue = if (animateFloat) -3.5f else 0f,
-        targetValue = if (animateFloat) 3.5f else 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "float_y",
-    )
-    val ringRotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pulse_ring_rot",
-    )
+    val floatOffset = if (animateFloat && !reducedMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "being_idle")
+        val offset by infiniteTransition.animateFloat(
+            initialValue = -3.2f,
+            targetValue = 3.2f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2300, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "float_y",
+        )
+        offset
+    } else {
+        0f
+    }
+
+    val ringRotation = if (ringState == PulseRingState.UNSEEN && !reducedMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "being_ring")
+        val rot by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 7200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "pulse_ring_rot",
+        )
+        rot
+    } else {
+        0f
+    }
 
     val outerSize = if (ringState != PulseRingState.NONE) size + 10.dp else size
 
     Box(
         modifier = modifier
+            .bableAmbientAura(
+                active = personalAtmosphere || bounceTrigger,
+                color = if (tokens.isDark) being.bodyColor else being.auraColor,
+                spread = if (personalAtmosphere) 24.dp else 12.dp,
+                alphaMultiplier = if (personalAtmosphere) (if (tokens.isDark) 0.95f else 1.05f) else 0.7f,
+            )
+            .bableAmbientAura(
+                active = ringState == PulseRingState.UNSEEN,
+                color = tokens.primary,
+                spread = 9.dp,
+                alphaMultiplier = 0.65f,
+            )
             .size(outerSize)
             .graphicsLayer {
                 scaleX = bounceScale
@@ -147,7 +176,7 @@ fun DigitalBeingAvatar(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // Animated Pulse Ring
+        // Animated Luminous Pulse Ring
         if (ringState != PulseRingState.NONE) {
             val ringColors = if (ringState == PulseRingState.UNSEEN) {
                 listOf(tokens.primary, tokens.accentRose, tokens.accentSky, tokens.primary)
@@ -155,22 +184,33 @@ fun DigitalBeingAvatar(
                 listOf(tokens.border, tokens.border)
             }
             Canvas(modifier = Modifier.size(outerSize)) {
-                val strokeWidth = if (ringState == PulseRingState.UNSEEN) 2.6.dp.toPx() else 1.5.dp.toPx()
+                val strokeWidth = if (ringState == PulseRingState.UNSEEN) 2.6.dp.toPx() else 1.4.dp.toPx()
+                val ringRadius = (this.size.minDimension - strokeWidth) / 2f
                 rotate(if (ringState == PulseRingState.UNSEEN) ringRotation else 0f) {
+                    if (ringState == PulseRingState.UNSEEN) {
+                        // Soft inner luminous bloom around the unseen ring without overpowering the avatar
+                        drawCircle(
+                            brush = Brush.sweepGradient(
+                                ringColors.map { it.copy(alpha = glow.scaledAlpha(0.28f, 0.36f)) },
+                            ),
+                            radius = ringRadius,
+                            style = Stroke(width = strokeWidth * 2.1f, cap = StrokeCap.Round),
+                        )
+                    }
                     drawCircle(
                         brush = Brush.sweepGradient(ringColors),
-                        radius = (this.size.minDimension - strokeWidth) / 2f,
+                        radius = ringRadius,
                         style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
                     )
                 }
             }
         }
 
-        // Soft aura backdrop circle
+        // Soft aura backdrop circle with subtle top-left specular atmosphere
         val backdropColor = if (tokens.isDark) {
-            being.bodyColor.copy(alpha = 0.22f)
+            being.bodyColor.copy(alpha = 0.24f)
         } else {
-            being.auraColor.copy(alpha = 0.72f)
+            being.auraColor.copy(alpha = 0.74f)
         }
 
         Box(
@@ -179,7 +219,11 @@ fun DigitalBeingAvatar(
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(backdropColor, backdropColor.copy(alpha = 0.38f)),
+                        colors = listOf(
+                            Color.White.copy(alpha = if (tokens.isDark) 0.10f else 0.42f),
+                            backdropColor,
+                            backdropColor.copy(alpha = 0.38f),
+                        ),
                     ),
                 ),
             contentAlignment = Alignment.Center,
@@ -198,6 +242,12 @@ fun DigitalBeingAvatar(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .offset(x = (-1).dp, y = (-1).dp)
+                    .bableAmbientAura(
+                        active = true,
+                        color = glow.onlineGlow,
+                        spread = 5.dp,
+                        alphaMultiplier = 0.85f,
+                    )
                     .size((size * 0.24f).coerceIn(11.dp, 16.dp))
                     .clip(CircleShape)
                     .background(tokens.surface)
@@ -212,6 +262,12 @@ fun DigitalBeingAvatar(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .offset(x = 1.dp, y = 1.dp)
+                    .bableAmbientAura(
+                        active = true,
+                        color = glow.createGlow,
+                        spread = 6.dp,
+                        alphaMultiplier = 0.7f,
+                    )
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(tokens.primary)

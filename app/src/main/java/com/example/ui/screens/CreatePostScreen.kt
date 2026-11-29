@@ -57,6 +57,10 @@ import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.bableCosmicBackdrop
+import com.example.ui.theme.bableInteractiveLight
+import com.example.ui.theme.bableLuminousEdge
+import com.example.ui.theme.rememberLuminousTextBrush
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,6 +81,8 @@ fun CreatePostScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = BableThemeTokens.colors
+    val glow = BableThemeTokens.glow
+    val headingBrush = rememberLuminousTextBrush(accent = glow.createGlow)
     var selectedType by remember { mutableStateOf(PostType.PHOTO) }
     var selectedMedia by remember {
         mutableStateOf<List<MediaSource>>(
@@ -125,6 +131,11 @@ fun CreatePostScreen(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background)
+            .bableCosmicBackdrop(
+                primaryTint = glow.createGlow,
+                secondaryTint = glow.ambientWarm,
+                alphaScale = 0.92f,
+            )
             .statusBarsPadding()
             .imePadding()
             .testTag("create_post_screen"),
@@ -141,8 +152,7 @@ fun CreatePostScreen(
                 Column {
                     Text(
                         text = "Create Moment",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = tokens.textPrimary,
+                        style = MaterialTheme.typography.headlineMedium.copy(brush = headingBrush),
                     )
                     Text(
                         text = "Sync a photo, video, text, or carousel",
@@ -184,6 +194,12 @@ fun CreatePostScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .bableInteractiveLight(
+                                glowColor = glow.createGlow,
+                                pressedScale = 0.95f,
+                                restingGlowAlpha = if (active) 0.16f else 0f,
+                                spread = 8.dp,
+                            )
                             .testTag("create_mode_${mode.name.lowercase()}")
                             .clip(RoundedCornerShape(BableRadii.pill))
                             .background(if (active) tokens.primary else tokens.surface)
@@ -225,6 +241,7 @@ fun CreatePostScreen(
                         .fillMaxWidth()
                         .aspectRatio(if (selectedType == PostType.TEXT) 16f / 9f else 4f / 3f)
                         .clip(RoundedCornerShape(BableRadii.lg))
+                        .bableLuminousEdge(cornerRadius = BableRadii.lg, active = true)
                         .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg)),
                 ) {
                     BableMediaView(

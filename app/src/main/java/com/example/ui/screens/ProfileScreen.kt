@@ -89,6 +89,9 @@ import com.example.ui.icons.BableIconType
 import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.bableCosmicBackdrop
+import com.example.ui.theme.bableInteractiveLight
+import com.example.ui.theme.bableLuminousEdge
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,6 +151,11 @@ fun ProfileScreen(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background)
+            .bableCosmicBackdrop(
+                primaryTint = user.being.bodyColor,
+                secondaryTint = tokens.primary,
+                alphaScale = 0.85f,
+            )
             .statusBarsPadding()
             .testTag(if (isCurrentUser) "my_being_screen" else "profile_${user.id}"),
         contentPadding = PaddingValues(bottom = 28.dp),
@@ -214,6 +222,7 @@ fun ProfileScreen(
                     showOnlineDot = user.isOnline,
                     animateFloat = true,
                     interactiveBounce = true,
+                    personalAtmosphere = true,
                     contentDescription = "${user.displayName} Digital Being",
                     onClick = {
                         if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -230,6 +239,11 @@ fun ProfileScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(BableRadii.pill))
                         .background(tokens.surfaceElevated)
+                        .bableLuminousEdge(
+                            cornerRadius = BableRadii.pill,
+                            active = true,
+                            accentColor = user.being.bodyColor,
+                        )
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -300,6 +314,7 @@ fun ProfileScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(BableRadii.lg))
                                     .background(tokens.surface)
+                                    .bableLuminousEdge(cornerRadius = BableRadii.lg)
                                     .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
                                     .padding(vertical = 14.dp),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -556,9 +571,19 @@ private fun ProfileTabPill(
     val tokens = BableThemeTokens.colors
     Box(
         modifier = modifier
-            .bablePressScale(0.96f)
+            .bableInteractiveLight(
+                glowColor = tokens.primary,
+                pressedScale = 0.96f,
+                restingGlowAlpha = if (selected) 0.14f else 0f,
+                spread = 10.dp,
+            )
             .clip(RoundedCornerShape(BableRadii.pill))
             .background(if (selected) tokens.primarySoft else tokens.surface)
+            .bableLuminousEdge(
+                cornerRadius = BableRadii.pill,
+                active = selected,
+                accentColor = tokens.primary,
+            )
             .border(
                 1.dp,
                 if (selected) tokens.primary else tokens.borderSubtle,
@@ -1140,7 +1165,13 @@ fun PostDetailOverlay(
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .bablePressScale(0.90f)
+                    .bableInteractiveLight(
+                        glowColor = tokens.primary,
+                        pressedScale = 0.90f,
+                        enabled = draftComment.isNotBlank(),
+                        restingGlowAlpha = if (draftComment.isNotBlank()) 0.22f else 0f,
+                        spread = 9.dp,
+                    )
                     .clip(CircleShape)
                     .background(if (draftComment.isNotBlank()) tokens.primary else tokens.surfaceSubtle)
                     .clickable(enabled = draftComment.isNotBlank()) {

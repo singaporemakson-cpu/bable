@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.ui.motion.rememberReducedMotion
 import com.example.ui.theme.BableThemeTokens
 import kotlin.math.PI
 import kotlin.math.cos
@@ -35,7 +36,7 @@ import kotlin.math.sin
 /**
  * Coherent cute, futuristic, dimensional icon system for Bable.
  * Every icon shares soft rounded clay-like geometry, specular top-left highlights,
- * subtle bottom-right depth shading, and lightweight spring selection animations.
+ * subtle bottom-right depth shading, contextual living illumination, and spring selection animations.
  */
 enum class BableIconType {
     HOME,
@@ -70,10 +71,18 @@ fun BableDimensionalIcon(
     size: Dp = 24.dp,
     selected: Boolean = false,
     accentColor: Color? = null,
+    luminousHint: Boolean = false,
+    glowMultiplier: Float = 1f,
     contentDescription: String? = null,
 ) {
     val tokens = BableThemeTokens.colors
-    val activeTint = accentColor ?: tokens.primary
+    val glow = BableThemeTokens.glow
+    val reducedMotion = rememberReducedMotion()
+    val activeTint = accentColor ?: when (type) {
+        BableIconType.DISCOVER -> if (selected) tokens.primary else tokens.primary
+        BableIconType.LIKE -> tokens.accentRose
+        else -> tokens.primary
+    }
     val inactiveBase = if (tokens.isDark) Color(0xFF47445E) else Color(0xFFDAD5EC)
     val inactiveStroke = tokens.iconInactive
 
@@ -86,7 +95,7 @@ fun BableDimensionalIcon(
         label = "icon_stroke_${type.name}",
     )
     val scale by animateFloatAsState(
-        targetValue = if (selected) 1.09f else 1.0f,
+        targetValue = if (selected && !reducedMotion) 1.09f else 1.0f,
         animationSpec = spring(
             dampingRatio = 0.58f,
             stiffness = Spring.StiffnessMedium,
@@ -94,7 +103,7 @@ fun BableDimensionalIcon(
         label = "icon_scale_${type.name}",
     )
     val tiltDegrees by animateFloatAsState(
-        targetValue = if (selected) {
+        targetValue = if (selected && !reducedMotion) {
             when (type) {
                 BableIconType.LIKE -> -5f
                 BableIconType.DISCOVER, BableIconType.SETTINGS -> 8f
@@ -111,15 +120,35 @@ fun BableDimensionalIcon(
         ),
         label = "icon_tilt_${type.name}",
     )
+
+    // Contextual glow strength tailored to each icon's role
+    val baseGlowTarget = when {
+        type == BableIconType.CREATE && selected -> if (tokens.isDark) 0.42f else 0.30f
+        type == BableIconType.LIKE && selected -> if (tokens.isDark) 0.38f else 0.28f
+        selected -> if (tokens.isDark) 0.30f else 0.21f
+        luminousHint -> if (tokens.isDark) 0.24f else 0.16f
+        else -> 0f
+    }
+    val targetGlowAlpha = glow.scaledAlpha(baseGlowTarget * glowMultiplier, maxAlpha = 0.48f)
+
     val glowAlpha by animateFloatAsState(
-        targetValue = if (selected) (if (tokens.isDark) 0.30f else 0.22f) else 0f,
+        targetValue = targetGlowAlpha,
         animationSpec = spring(stiffness = Spring.StiffnessLow),
         label = "icon_glow_${type.name}",
     )
 
-    val highlightColor = Color.White.copy(alpha = if (tokens.isDark) 0.36f else 0.68f)
-    val deepShadeColor = Color.Black.copy(alpha = if (tokens.isDark) 0.34f else 0.14f)
-    val glowColor = activeTint.copy(alpha = glowAlpha)
+    val contextualGlowTint = when {
+        accentColor != null -> accentColor
+        type == BableIconType.DISCOVER -> glow.discoverGlow
+        type == BableIconType.CREATE -> glow.createGlow
+        type == BableIconType.NOTIFICATIONS && luminousHint -> glow.notificationGlow
+        type == BableIconType.LIKE -> glow.heartGlow
+        else -> glow.selectedGlow
+    }
+
+    val highlightColor = Color.White.copy(alpha = if (tokens.isDark) 0.42f else 0.72f)
+    val deepShadeColor = Color.Black.copy(alpha = if (tokens.isDark) 0.36f else 0.14f)
+    val glowColor = contextualGlowTint.copy(alpha = glowAlpha)
     val innerCutout = if (selected) tokens.onPrimary else tokens.surface
 
     Canvas(
@@ -154,26 +183,34 @@ fun BableDimensionalIcon(
                 BableIconType.LIKE,
                 BableIconType.SAVE,
                 BableIconType.NOTIFICATIONS,
+                BableIconType.SEARCH,
+                BableIconType.SPARKLE,
+                BableIconType.LINK_HEART,
             )
         ) {
+            // Soft outer atmospheric bloom + crisp inner light
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(glowColor, Color.Transparent),
+                    colors = listOf(
+                        glowColor,
+                        glowColor.copy(alpha = glowAlpha * 0.42f),
+                        Color.Transparent,
+                    ),
                     center = Offset(w * 0.5f, h * 0.52f),
-                    radius = s * 0.66f,
+                    radius = s * 0.80f,
                 ),
-                radius = s * 0.66f,
+                radius = s * 0.80f,
                 center = Offset(w * 0.5f, h * 0.52f),
             )
         }
 
         val dimensionalBrush = Brush.linearGradient(
             colors = listOf(
-                blendLight(primaryFill, if (selected) 0.28f else 0.18f),
+                blendLight(primaryFill, if (selected) 0.34f else 0.18f),
                 primaryFill,
-                blendDark(primaryFill, if (selected) 0.18f else 0.12f),
+                blendDark(primaryFill, if (selected) 0.16f else 0.12f),
             ),
-            start = Offset(w * 0.15f, h * 0.1f),
+            start = Offset(w * 0.14f, h * 0.08f),
             end = Offset(w * 0.88f, h * 0.92f),
         )
 

@@ -63,6 +63,9 @@ import com.example.ui.screens.PulseViewerOverlay
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import com.example.ui.theme.bableAmbientAura
+import com.example.ui.theme.bableCosmicBackdrop
+import com.example.ui.theme.bableLuminousEdge
 import com.example.viewmodel.BableViewModel
 import kotlinx.coroutines.delay
 
@@ -453,6 +456,7 @@ fun BableApp(viewModel: BableViewModel) {
                         devNetworkProfile = devNetworkProfile,
                         onBack = { popOverlay() },
                         onSelectTheme = viewModel::setThemeMode,
+                        onSelectGlowIntensity = viewModel::setGlowIntensity,
                         onToggleHaptics = viewModel::setHapticsEnabled,
                         onTogglePushAlerts = viewModel::setPushAlertsEnabled,
                         onSelectDevProfile = viewModel::setDevNetworkProfile,
@@ -511,7 +515,7 @@ fun BableApp(viewModel: BableViewModel) {
             )
         }
 
-        // Subtle Floating Toast Banner
+        // Subtle Floating Luminous Toast Banner
         AnimatedVisibility(
             visible = statusBanner != null,
             enter = slideInVertically { -it } + fadeIn(),
@@ -523,8 +527,15 @@ fun BableApp(viewModel: BableViewModel) {
         ) {
             Box(
                 modifier = Modifier
+                    .bableAmbientAura(
+                        active = statusBanner != null,
+                        color = tokens.primary,
+                        spread = 12.dp,
+                        alphaMultiplier = 0.75f,
+                    )
                     .clip(RoundedCornerShape(BableRadii.pill))
                     .background(tokens.surfaceElevated)
+                    .bableLuminousEdge(cornerRadius = BableRadii.pill, active = true)
                     .border(1.dp, tokens.primary.copy(alpha = 0.4f), RoundedCornerShape(BableRadii.pill))
                     .padding(horizontal = 18.dp, vertical = 10.dp),
             ) {
@@ -536,7 +547,7 @@ fun BableApp(viewModel: BableViewModel) {
             }
         }
 
-        // Native-Feel Animated Launch Splash Overlay
+        // Native-Feel Animated Launch Splash Overlay with Living Cosmic Halo
         AnimatedVisibility(
             visible = showSplash,
             exit = fadeOut(tween(300)),
@@ -545,7 +556,8 @@ fun BableApp(viewModel: BableViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(tokens.background),
+                    .background(tokens.background)
+                    .bableCosmicBackdrop(alphaScale = 1.15f),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -553,7 +565,12 @@ fun BableApp(viewModel: BableViewModel) {
                     verticalArrangement = Arrangement.Center,
                 ) {
                     if (myBeing != null) {
-                        DigitalBeingAvatar(being = myBeing, size = 96.dp, animateFloat = true)
+                        DigitalBeingAvatar(
+                            being = myBeing,
+                            size = 96.dp,
+                            animateFloat = true,
+                            personalAtmosphere = true,
+                        )
                         Spacer(Modifier.height(16.dp))
                     }
                     BableBrandMark(showTagline = true)
