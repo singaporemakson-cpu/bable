@@ -1,6 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,13 +23,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -34,6 +44,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,18 +71,26 @@ import com.example.data.model.FeedPost
 import com.example.data.model.RelationshipInfo
 import com.example.data.model.RelationshipStatusType
 import com.example.data.model.UserProfile
+import com.example.data.network.ProgressiveState
 import com.example.ui.components.BableIconCircleButton
 import com.example.ui.components.BableMediaView
 import com.example.ui.components.BablePillButton
+import com.example.ui.components.CommentsListSkeleton
 import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.components.NetworkErrorRetryCard
+import com.example.ui.components.ProfileDetailsSkeleton
+import com.example.ui.components.ProfileGridSkeleton
 import com.example.ui.components.RelationshipPill
 import com.example.ui.components.VerifiedBeingDot
 import com.example.ui.components.formatCompactCount
 import com.example.ui.components.shareTextViaAndroid
+import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
+import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     user: UserProfile,
@@ -78,7 +98,10 @@ fun ProfileScreen(
     allUsers: Map<String, UserProfile>,
     userPosts: List<FeedPost>,
     savedPosts: List<FeedPost>,
+    profileStage: ProgressiveState<Unit> = ProgressiveState.Ready(Unit),
     hapticsEnabled: Boolean,
+    listState: LazyListState = rememberLazyListState(),
+    onRetry: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onToggleFollow: () -> Unit,
@@ -102,10 +125,26 @@ fun ProfileScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showCustomizer by remember { mutableStateOf(false) }
     var showEditSheet by remember { mutableStateOf(false) }
+    var showFollowOptionsSheet by remember { mutableStateOf(false) }
+    var heroEntered by remember(user.id) { mutableStateOf(isCurrentUser) }
+
+    LaunchedEffect(user.id) {
+        heroEntered = true
+    }
+
+    // Shared-element-style morph scale on avatar arrival
+    val avatarMorphScale by animateFloatAsState(
+        targetValue = if (heroEntered) 1f else 0.72f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
+        label = "profile_avatar_morph",
+    )
 
     val displayedPosts = if (isCurrentUser && selectedTab == 1) savedPosts else userPosts
+    val isProgressiveLoading = !isCurrentUser && profileStage is ProgressiveState.Loading && profileStage.cached == null
+    val isProgressiveError = !isCurrentUser && profileStage is ProgressiveState.Error && profileStage.cached == null
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background)
@@ -161,7 +200,7 @@ fun ProfileScreen(
             }
         }
 
-        // Digital Identity Hero Card
+        // Stage 1/2: Immediate Digital Being Identity Header (morphs smoothly from tapped user)
         item(key = "profile_identity") {
             Column(
                 modifier = Modifier
@@ -179,11 +218,14 @@ fun ProfileScreen(
                     onClick = {
                         if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     },
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = avatarMorphScale
+                        scaleY = avatarMorphScale
+                    },
                 )
 
                 Spacer(Modifier.height(10.dp))
 
-                // Mood chip
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(BableRadii.pill))
@@ -217,39 +259,57 @@ fun ProfileScreen(
                     color = tokens.textSecondary,
                 )
 
-                if (user.bio.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = user.bio,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textPrimary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                }
-
-                // Privacy-aware Relationship Status Badge
                 Spacer(Modifier.height(12.dp))
-                RelationshipPill(
-                    relationship = user.relationship,
-                    isOwner = isCurrentUser,
-                    onLinkedUserClick = onOpenProfile,
-                )
 
-                // Stats Row
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(BableRadii.lg))
-                        .background(tokens.surface)
-                        .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
-                        .padding(vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    ProfileStatItem(label = "Posts", value = formatCompactCount(userPosts.size.coerceAtLeast(user.postsCount)))
-                    ProfileStatItem(label = "Followers", value = formatCompactCount(user.followersCount))
-                    ProfileStatItem(label = "Following", value = formatCompactCount(user.followingCount))
+                // Stage 3 -> Stage 5: Progressive details (Bio, Relationship, Stats)
+                AnimatedContent(
+                    targetState = Pair(isProgressiveLoading, isProgressiveError),
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+                    label = "profile_details_stage",
+                ) { (loading, isErr) ->
+                    when {
+                        loading -> ProfileDetailsSkeleton()
+                        isErr -> NetworkErrorRetryCard(
+                            message = (profileStage as? ProgressiveState.Error)?.message ?: "Could not load profile details",
+                            onRetry = onRetry,
+                        )
+                        else -> Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (user.bio.isNotBlank()) {
+                                Text(
+                                    text = user.bio,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = tokens.textPrimary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                )
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+                            RelationshipPill(
+                                relationship = user.relationship,
+                                isOwner = isCurrentUser,
+                                onLinkedUserClick = onOpenProfile,
+                            )
+
+                            Spacer(Modifier.height(18.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(BableRadii.lg))
+                                    .background(tokens.surface)
+                                    .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
+                                    .padding(vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                            ) {
+                                ProfileStatItem(label = "Posts", value = formatCompactCount(userPosts.size.coerceAtLeast(user.postsCount)))
+                                ProfileStatItem(label = "Followers", value = formatCompactCount(user.followersCount))
+                                ProfileStatItem(label = "Following", value = formatCompactCount(user.followingCount))
+                            }
+                        }
+                    }
                 }
 
                 // Primary Action Buttons
@@ -277,9 +337,11 @@ fun ProfileScreen(
                         )
                     } else {
                         BablePillButton(
-                            text = if (user.isFollowing) "Synced" else "Sync",
+                            text = if (user.isFollowing) "Synced ▾" else "Sync",
                             filled = !user.isFollowing,
-                            onClick = onToggleFollow,
+                            onClick = {
+                                if (user.isFollowing) showFollowOptionsSheet = true else onToggleFollow()
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("profile_follow_button"),
@@ -331,8 +393,12 @@ fun ProfileScreen(
             }
         }
 
-        // Posts Grid
-        if (displayedPosts.isEmpty()) {
+        // Posts Grid (Skeleton during progressive load -> smooth grid)
+        if (isProgressiveLoading) {
+            item(key = "profile_grid_skeleton") {
+                ProfileGridSkeleton()
+            }
+        } else if (displayedPosts.isEmpty()) {
             item(key = "profile_empty_posts") {
                 Box(
                     modifier = Modifier
@@ -362,6 +428,7 @@ fun ProfileScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .bablePressScale(0.96f)
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(BableRadii.md))
                                 .background(tokens.surfaceElevated)
@@ -379,6 +446,60 @@ fun ProfileScreen(
                         }
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
+    // Polished Follow Options Bottom Sheet
+    if (showFollowOptionsSheet && !isCurrentUser) {
+        ModalBottomSheet(
+            onDismissRequest = { showFollowOptionsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = tokens.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Synced with @${user.username}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.textPrimary,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.md))
+                        .clickable {
+                            showFollowOptionsSheet = false
+                            onMessageUser()
+                        }
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BableDimensionalIcon(type = BableIconType.MESSAGES, size = 20.dp, selected = true)
+                    Text("Send a message", style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.md))
+                        .clickable {
+                            showFollowOptionsSheet = false
+                            onToggleFollow()
+                        }
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BableDimensionalIcon(type = BableIconType.CLOSE, size = 20.dp, accentColor = tokens.accentRose)
+                    Text("Unsync from ${user.displayName.substringBefore(" ")}", style = MaterialTheme.typography.bodyLarge, color = tokens.accentRose)
                 }
             }
         }
@@ -435,6 +556,7 @@ private fun ProfileTabPill(
     val tokens = BableThemeTokens.colors
     Box(
         modifier = modifier
+            .bablePressScale(0.96f)
             .clip(RoundedCornerShape(BableRadii.pill))
             .background(if (selected) tokens.primarySoft else tokens.surface)
             .border(
@@ -500,7 +622,6 @@ private fun BeingCustomizerSheet(
                 interactiveBounce = true,
             )
 
-            // Body Tone Swatches
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Shell Tone", style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -522,7 +643,6 @@ private fun BeingCustomizerSheet(
                 }
             }
 
-            // Accessories
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Accessory", style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -542,7 +662,6 @@ private fun BeingCustomizerSheet(
                 }
             }
 
-            // Expressions
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Expression", style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -562,7 +681,6 @@ private fun BeingCustomizerSheet(
                 }
             }
 
-            // Mood
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Sync Mood", style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -810,10 +928,16 @@ private fun ProfileEditInput(
     }
 }
 
+/**
+ * Expanded Post View with preserved tapped post context, progressive inline skeleton comments,
+ * and smooth return to the underlying feed scroll position.
+ */
 @Composable
 fun PostDetailOverlay(
     post: FeedPost,
     author: UserProfile,
+    commentsStage: ProgressiveState<Unit>,
+    onRetryComments: () -> Unit,
     onBack: () -> Unit,
     onOpenProfile: (String) -> Unit,
     onToggleLike: () -> Unit,
@@ -826,13 +950,16 @@ fun PostDetailOverlay(
     BackHandler(onBack = onBack)
     val tokens = BableThemeTokens.colors
     val context = LocalContext.current
-    var showComments by remember { mutableStateOf(false) }
+    var draftComment by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(tokens.background)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .testTag("post_detail_screen"),
     ) {
         Row(
             modifier = Modifier
@@ -846,21 +973,33 @@ fun PostDetailOverlay(
                 contentDescription = "Back",
                 onClick = onBack,
             )
-            Text(
-                text = "Moment",
-                style = MaterialTheme.typography.titleLarge,
-                color = tokens.textPrimary,
-            )
+            Column {
+                Text(
+                    text = "Moment",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.textPrimary,
+                )
+                Text(
+                    text = "@${author.username}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textSecondary,
+                )
+            }
         }
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            item {
+        HorizontalDivider(thickness = 0.7.dp, color = tokens.borderSubtle)
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 20.dp),
+        ) {
+            item(key = "expanded_post_card") {
                 FeedPostItem(
                     post = post,
                     author = author,
                     onAuthorClick = { onOpenProfile(author.id) },
                     onToggleLike = onToggleLike,
                     onDoubleTapLike = onDoubleTapLike,
-                    onOpenComments = { showComments = true },
+                    onOpenComments = {},
                     onShare = {
                         shareTextViaAndroid(context, "Share Bable Moment", "${author.displayName}: ${post.caption}")
                     },
@@ -868,19 +1007,156 @@ fun PostDetailOverlay(
                     onMoreOptions = onHidePost,
                 )
             }
-        }
-    }
 
-    if (showComments) {
-        CommentsBottomSheet(
-            post = post,
-            onDismiss = { showComments = false },
-            onAddComment = onAddComment,
-            onToggleCommentLike = onToggleCommentLike,
-            onOpenProfile = {
-                showComments = false
-                onOpenProfile(it)
-            },
-        )
+            item(key = "inline_comments_header") {
+                HorizontalDivider(
+                    thickness = 0.7.dp,
+                    color = tokens.borderSubtle,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                Text(
+                    text = "Comments (${post.comments.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = tokens.textPrimary,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                )
+            }
+
+            // Stage 3/4/5: Inline progressive skeleton comments
+            if (commentsStage is ProgressiveState.Loading && commentsStage.cached == null) {
+                item(key = "inline_comments_skeleton") {
+                    CommentsListSkeleton(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                }
+            } else if (commentsStage is ProgressiveState.Error && commentsStage.cached == null) {
+                item(key = "inline_comments_error") {
+                    NetworkErrorRetryCard(message = commentsStage.message, onRetry = onRetryComments)
+                }
+            } else if (post.comments.isEmpty()) {
+                item(key = "inline_comments_empty") {
+                    Text(
+                        text = "No comments yet — leave a gentle note below.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.textSecondary,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    )
+                }
+            } else {
+                items(post.comments, key = { it.id }) { comment ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        DigitalBeingAvatar(
+                            being = comment.authorBeing,
+                            size = 34.dp,
+                            onClick = { onOpenProfile(comment.authorId) },
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = comment.authorUsername,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = tokens.textPrimary,
+                                )
+                                Text(
+                                    text = comment.timestampLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textTertiary,
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = comment.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textPrimary,
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .bablePressScale(0.88f)
+                                .clickable { onToggleCommentLike(comment.id) }
+                                .padding(4.dp),
+                        ) {
+                            BableDimensionalIcon(
+                                type = BableIconType.LIKE,
+                                size = 16.dp,
+                                selected = comment.isLiked,
+                                accentColor = tokens.accentRose,
+                                contentDescription = "Like comment",
+                            )
+                            if (comment.likesCount > 0) {
+                                Text(
+                                    text = comment.likesCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textTertiary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Inline Comment Composer
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(tokens.surface)
+                .border(width = 0.8.dp, color = tokens.borderSubtle)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(BableRadii.pill))
+                    .background(tokens.surfaceElevated)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                BasicTextField(
+                    value = draftComment,
+                    onValueChange = { draftComment = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = tokens.textPrimary),
+                    cursorBrush = SolidColor(tokens.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        if (draftComment.isEmpty()) {
+                            Text(
+                                text = "Add a comment…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textTertiary,
+                            )
+                        }
+                        inner()
+                    },
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .bablePressScale(0.90f)
+                    .clip(CircleShape)
+                    .background(if (draftComment.isNotBlank()) tokens.primary else tokens.surfaceSubtle)
+                    .clickable(enabled = draftComment.isNotBlank()) {
+                        onAddComment(draftComment)
+                        draftComment = ""
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                BableDimensionalIcon(
+                    type = BableIconType.SEND,
+                    size = 16.dp,
+                    selected = true,
+                    accentColor = if (draftComment.isNotBlank()) tokens.onPrimary else tokens.textTertiary,
+                    contentDescription = "Send comment",
+                )
+            }
+        }
     }
 }

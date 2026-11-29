@@ -31,16 +31,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.data.model.MediaSource
 import com.example.data.model.RelationshipInfo
 import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
+import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
 
@@ -135,22 +138,33 @@ fun BableMediaView(
         else -> null
     }
 
+    val context = LocalContext.current
+    val shimmerBrush = rememberBableShimmerBrush()
+
     when (media) {
         is MediaSource.Drawable -> {
-            Image(
-                painter = painterResource(id = media.resId),
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                colorFilter = colorFilter,
-                modifier = modifier,
-            )
+            Box(modifier = modifier.background(shimmerBrush)) {
+                Image(
+                    painter = painterResource(id = media.resId),
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = colorFilter,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         is MediaSource.ContentUri -> {
-            AsyncImage(
-                model = media.uriString,
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(media.uriString)
+                    .crossfade(220)
+                    .build(),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 colorFilter = colorFilter,
+                loading = {
+                    Box(modifier = Modifier.fillMaxSize().background(shimmerBrush))
+                },
                 modifier = modifier,
             )
         }
@@ -273,6 +287,7 @@ fun BablePillButton(
     }
     Box(
         modifier = modifier
+            .bablePressScale(pressedScale = 0.96f, enabled = enabled)
             .clip(RoundedCornerShape(BableRadii.pill))
             .background(bg)
             .then(
@@ -303,6 +318,7 @@ fun BableIconCircleButton(
     val tokens = BableThemeTokens.colors
     Box(
         modifier = modifier
+            .bablePressScale(pressedScale = 0.91f)
             .size(48.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),

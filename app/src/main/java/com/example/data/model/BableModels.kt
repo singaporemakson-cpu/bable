@@ -169,6 +169,14 @@ enum class MessageType {
     PULSE_REPLY,
 }
 
+enum class MessageDeliveryStatus(val label: String) {
+    SENDING("Sending…"),
+    SENT("Sent"),
+    DELIVERED("Delivered"),
+    SEEN("Seen"),
+    FAILED("Tap to retry"),
+}
+
 @Immutable
 data class ChatMessage(
     val id: String,
@@ -179,6 +187,7 @@ data class ChatMessage(
     val voiceDurationSec: Int = 0,
     val timestampLabel: String,
     val isRead: Boolean = true,
+    val deliveryStatus: MessageDeliveryStatus = if (isRead) MessageDeliveryStatus.SEEN else MessageDeliveryStatus.DELIVERED,
     val reaction: String? = null,
 )
 

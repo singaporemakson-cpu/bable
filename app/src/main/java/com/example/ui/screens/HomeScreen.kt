@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -12,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,8 +35,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +54,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,17 +81,24 @@ import com.example.data.model.FeedPost
 import com.example.data.model.PostType
 import com.example.data.model.PulseStory
 import com.example.data.model.UserProfile
+import com.example.data.network.ConnectivityBannerState
+import com.example.data.network.ProgressiveState
 import com.example.ui.components.BableBrandMark
 import com.example.ui.components.BableIconCircleButton
 import com.example.ui.components.BableMediaView
-import com.example.ui.components.BablePillButton
+import com.example.ui.components.CommentsListSkeleton
+import com.example.ui.components.ConnectivityStatusPill
 import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.components.FeedPostSkeleton
+import com.example.ui.components.NetworkErrorRetryCard
 import com.example.ui.components.PulseRingState
+import com.example.ui.components.PulsesStripSkeleton
 import com.example.ui.components.VerifiedBeingDot
 import com.example.ui.components.formatCompactCount
 import com.example.ui.components.shareTextViaAndroid
 import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
+import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
 import kotlinx.coroutines.delay
@@ -98,23 +110,31 @@ fun HomeScreen(
     users: Map<String, UserProfile>,
     posts: List<FeedPost>,
     pulses: List<PulseStory>,
+    feedStage: ProgressiveState<Unit>,
+    commentsStages: Map<String, ProgressiveState<Unit>>,
+    connectivityState: ConnectivityBannerState,
     unreadNotificationsCount: Int,
     isRefreshing: Boolean,
     isLoadingMore: Boolean,
     hasMoreFeed: Boolean,
     hapticsEnabled: Boolean,
+    listState: LazyListState = rememberLazyListState(),
     onRefresh: () -> Unit,
+    onRetryFeed: () -> Unit,
     onLoadMore: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenPulse: (String) -> Unit,
     onCreatePulse: () -> Unit,
     onOpenProfile: (String) -> Unit,
+    onOpenPost: (FeedPost) -> Unit,
     onToggleLike: (String) -> Unit,
     onDoubleTapLike: (String) -> Unit,
     onToggleSave: (String) -> Unit,
+    onLoadComments: (String, Boolean) -> Unit,
     onAddComment: (String, String) -> Unit,
     onToggleCommentLike: (String, String) -> Unit,
+    onShareToBeing: (participantId: String, post: FeedPost, authorName: String) -> Unit,
     onHidePost: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -123,7 +143,24 @@ fun HomeScreen(
     val haptics = LocalHapticFeedback.current
 
     var commentSheetPostId by remember { mutableStateOf<String?>(null) }
+    var shareSheetPost by remember { mutableStateOf<FeedPost?>(null) }
     var optionsSheetPost by remember { mutableStateOf<FeedPost?>(null) }
+
+    // Smooth infinite scroll auto-trigger near the end of feed
+    val shouldLoadMore by remember(hasMoreFeed, isLoadingMore) {
+        derivedStateOf {
+            if (!hasMoreFeed || isLoadingMore) return@derivedStateOf false
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 2 && lastVisible >= total - 2
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) {
+            onLoadMore()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -160,98 +197,127 @@ fun HomeScreen(
             }
         }
 
+        // Subtle connectivity pill only when offline or slow
+        AnimatedVisibility(visible = connectivityState != ConnectivityBannerState.ONLINE) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                ConnectivityStatusPill(state = connectivityState)
+            }
+        }
+
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
         ) {
+            val showInitialSkeletons = feedStage is ProgressiveState.Loading && feedStage.cached == null
+
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("home_feed_list"),
                 contentPadding = PaddingValues(bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Pulses (Stories) Horizontal Strip
-                item(key = "pulses_row") {
-                    PulsesStrip(
-                        currentUserId = currentUserId,
-                        users = users,
-                        pulses = pulses,
-                        onOpenPulse = onOpenPulse,
-                        onCreatePulse = onCreatePulse,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 640.dp),
-                    )
-                    HorizontalDivider(
-                        thickness = 0.8.dp,
-                        color = tokens.borderSubtle,
-                        modifier = Modifier.padding(top = 6.dp, bottom = 8.dp),
-                    )
-                }
-
-                // Feed Items
-                items(posts, key = { it.id }) { post ->
-                    val author = users[post.authorId]
-                    if (author != null) {
-                        FeedPostItem(
-                            post = post,
-                            author = author,
-                            onAuthorClick = { onOpenProfile(author.id) },
-                            onToggleLike = {
-                                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleLike(post.id)
-                            },
-                            onDoubleTapLike = {
-                                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onDoubleTapLike(post.id)
-                            },
-                            onOpenComments = { commentSheetPostId = post.id },
-                            onShare = {
-                                shareTextViaAndroid(
-                                    context = context,
-                                    title = "Share from Bable",
-                                    text = "${author.displayName} (@${author.username}) on Bable: \"${post.caption}\"",
-                                )
-                            },
-                            onToggleSave = {
-                                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleSave(post.id)
-                            },
-                            onMoreOptions = { optionsSheetPost = post },
+                if (feedStage is ProgressiveState.Error && feedStage.cached == null) {
+                    item(key = "feed_error") {
+                        NetworkErrorRetryCard(
+                            message = feedStage.message,
+                            onRetry = onRetryFeed,
+                        )
+                    }
+                } else if (showInitialSkeletons) {
+                    item(key = "pulses_skeleton") {
+                        PulsesStripSkeleton(modifier = Modifier.widthIn(max = 640.dp))
+                    }
+                    items(2, key = { "post_skel_$it" }) {
+                        FeedPostSkeleton(modifier = Modifier.widthIn(max = 640.dp))
+                    }
+                } else {
+                    // Pulses (Stories) Horizontal Strip
+                    item(key = "pulses_row") {
+                        PulsesStrip(
+                            currentUserId = currentUserId,
+                            users = users,
+                            pulses = pulses,
+                            onOpenPulse = onOpenPulse,
+                            onCreatePulse = onCreatePulse,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 640.dp),
                         )
+                        HorizontalDivider(
+                            thickness = 0.8.dp,
+                            color = tokens.borderSubtle,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 8.dp),
+                        )
                     }
-                }
 
-                // Feed Pagination Footer
-                item(key = "feed_pagination") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 20.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        when {
-                            isLoadingMore -> CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                color = tokens.primary,
-                                strokeWidth = 2.4.dp,
+                    // Feed Items
+                    items(posts, key = { it.id }) { post ->
+                        val author = users[post.authorId]
+                        if (author != null) {
+                            FeedPostItem(
+                                post = post,
+                                author = author,
+                                onAuthorClick = { onOpenProfile(author.id) },
+                                onOpenPost = { onOpenPost(post) },
+                                onToggleLike = {
+                                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleLike(post.id)
+                                },
+                                onDoubleTapLike = {
+                                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onDoubleTapLike(post.id)
+                                },
+                                onOpenComments = {
+                                    commentSheetPostId = post.id
+                                    onLoadComments(post.id, false)
+                                },
+                                onShare = { shareSheetPost = post },
+                                onToggleSave = {
+                                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleSave(post.id)
+                                },
+                                onMoreOptions = { optionsSheetPost = post },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 640.dp),
                             )
-                            hasMoreFeed -> BablePillButton(
-                                text = "Load earlier moments",
-                                filled = false,
-                                onClick = onLoadMore,
-                                modifier = Modifier.testTag("load_more_posts_button"),
-                            )
-                            else -> Text(
-                                text = "You're fully synced",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tokens.textTertiary,
-                            )
+                        }
+                    }
+
+                    // Smooth Infinite Scroll Footer
+                    item(key = "feed_pagination") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 640.dp)
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                isLoadingMore -> FeedPostSkeleton()
+                                hasMoreFeed -> Text(
+                                    text = "Scroll for earlier moments",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textTertiary,
+                                    modifier = Modifier
+                                        .testTag("load_more_posts_button")
+                                        .clickable(onClick = onLoadMore)
+                                        .padding(8.dp),
+                                )
+                                else -> Text(
+                                    text = "You're fully synced",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textTertiary,
+                                )
+                            }
                         }
                     }
                 }
@@ -259,11 +325,13 @@ fun HomeScreen(
         }
     }
 
-    // Comments Modal Bottom Sheet
+    // Comments Modal Bottom Sheet (Progressive Loading + Skeleton Comments)
     val activeCommentPost = commentSheetPostId?.let { id -> posts.firstOrNull { it.id == id } }
     if (activeCommentPost != null) {
         CommentsBottomSheet(
             post = activeCommentPost,
+            loadStage = commentsStages[activeCommentPost.id] ?: ProgressiveState.Ready(Unit),
+            onRetry = { onLoadComments(activeCommentPost.id, true) },
             onDismiss = { commentSheetPostId = null },
             onAddComment = { text -> onAddComment(activeCommentPost.id, text) },
             onToggleCommentLike = { commentId -> onToggleCommentLike(activeCommentPost.id, commentId) },
@@ -272,6 +340,78 @@ fun HomeScreen(
                 onOpenProfile(userId)
             },
         )
+    }
+
+    // Polished Share Modal Bottom Sheet
+    val activeSharePost = shareSheetPost
+    if (activeSharePost != null) {
+        val shareAuthor = users[activeSharePost.authorId]
+        val recipients = users.values.filter { it.id != currentUserId }
+        ModalBottomSheet(
+            onDismissRequest = { shareSheetPost = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = tokens.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    text = "Share Moment",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.textPrimary,
+                )
+                Text(
+                    text = "Send directly to a synced Digital Being",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(recipients, key = { it.id }) { being ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(66.dp)
+                                .bablePressScale(0.93f)
+                                .clickable {
+                                    onShareToBeing(being.id, activeSharePost, shareAuthor?.displayName ?: "Bable")
+                                    shareSheetPost = null
+                                },
+                        ) {
+                            DigitalBeingAvatar(
+                                being = being.being,
+                                size = 50.dp,
+                                showOnlineDot = being.isOnline,
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                text = being.displayName.substringBefore(" "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.7.dp, color = tokens.borderSubtle)
+                SheetActionRow(
+                    icon = BableIconType.SHARE,
+                    label = "Share via Android apps…",
+                    onClick = {
+                        shareSheetPost = null
+                        shareTextViaAndroid(
+                            context = context,
+                            title = "Share from Bable",
+                            text = "${shareAuthor?.displayName ?: "Bable"} (@${shareAuthor?.username ?: "bable"}): \"${activeSharePost.caption}\"",
+                        )
+                    },
+                )
+            }
+        }
     }
 
     // Post More Options Sheet
@@ -306,14 +446,10 @@ fun HomeScreen(
                 )
                 SheetActionRow(
                     icon = BableIconType.SHARE,
-                    label = "Share via Android",
+                    label = "Share moment",
                     onClick = {
                         optionsSheetPost = null
-                        shareTextViaAndroid(
-                            context,
-                            "Share Bable Post",
-                            "${author?.displayName ?: "Bable"}: ${activeOptionsPost.caption}",
-                        )
+                        shareSheetPost = activeOptionsPost
                     },
                 )
                 SheetActionRow(
@@ -363,6 +499,7 @@ private fun PulsesStrip(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(72.dp)
+                        .bablePressScale(0.94f)
                         .testTag("your_pulse_item"),
                 ) {
                     DigitalBeingAvatar(
@@ -403,6 +540,7 @@ private fun PulsesStrip(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .width(70.dp)
+                    .bablePressScale(0.94f)
                     .testTag("pulse_${pulse.id}"),
             ) {
                 DigitalBeingAvatar(
@@ -432,6 +570,7 @@ fun FeedPostItem(
     post: FeedPost,
     author: UserProfile,
     onAuthorClick: () -> Unit,
+    onOpenPost: (() -> Unit)? = null,
     onToggleLike: () -> Unit,
     onDoubleTapLike: () -> Unit,
     onOpenComments: () -> Unit,
@@ -444,6 +583,7 @@ fun FeedPostItem(
     var showHeartBurst by remember { mutableStateOf(false) }
     var captionExpanded by remember { mutableStateOf(false) }
     var isVideoPlaying by remember(post.id) { mutableStateOf(false) }
+    var isVideoBuffering by remember(post.id) { mutableStateOf(false) }
 
     LaunchedEffect(showHeartBurst) {
         if (showHeartBurst) {
@@ -452,9 +592,17 @@ fun FeedPostItem(
         }
     }
 
+    LaunchedEffect(isVideoBuffering) {
+        if (isVideoBuffering) {
+            delay(360)
+            isVideoBuffering = false
+            isVideoPlaying = true
+        }
+    }
+
     val heartScale by animateFloatAsState(
-        targetValue = if (showHeartBurst) 1.15f else 0.4f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        targetValue = if (showHeartBurst) 1.16f else 0.4f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
         label = "double_tap_heart",
     )
 
@@ -463,7 +611,7 @@ fun FeedPostItem(
             .padding(vertical = 12.dp)
             .testTag("feed_post_${post.id}"),
     ) {
-        // Post Header
+        // Post Header (Avatar + Username tap opens animated Profile transition)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -473,6 +621,7 @@ fun FeedPostItem(
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .bablePressScale(0.98f)
                     .clickable(onClick = onAuthorClick),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -528,7 +677,7 @@ fun FeedPostItem(
             }
         }
 
-        // Media Presentation
+        // Media Presentation (Double-tap like, single-tap opens Post Detail or toggles Video)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -542,7 +691,13 @@ fun FeedPostItem(
                         },
                         onTap = {
                             if (post.type == PostType.VIDEO) {
-                                isVideoPlaying = !isVideoPlaying
+                                if (isVideoPlaying) {
+                                    isVideoPlaying = false
+                                } else {
+                                    isVideoBuffering = true
+                                }
+                            } else {
+                                onOpenPost?.invoke()
                             }
                         },
                     )
@@ -565,7 +720,6 @@ fun FeedPostItem(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        // Refined slide counter badge
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -580,7 +734,6 @@ fun FeedPostItem(
                                 color = Color.White,
                             )
                         }
-                        // Pill dot indicators
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -618,7 +771,6 @@ fun FeedPostItem(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        // Ambient video scrubber overlay
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -628,7 +780,6 @@ fun FeedPostItem(
                                     ),
                                 ),
                         )
-                        // Center play/pause dimensional orb
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
@@ -636,18 +787,27 @@ fun FeedPostItem(
                                 .clip(CircleShape)
                                 .background(Color(0xAA1B1829))
                                 .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                                .clickable { isVideoPlaying = !isVideoPlaying },
+                                .clickable {
+                                    if (isVideoPlaying) isVideoPlaying = false else isVideoBuffering = true
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
-                            BableDimensionalIcon(
-                                type = if (isVideoPlaying) BableIconType.PAUSE else BableIconType.PLAY,
-                                size = 24.dp,
-                                selected = true,
-                                accentColor = Color.White,
-                                contentDescription = if (isVideoPlaying) "Pause video" else "Play video",
-                            )
+                            if (isVideoBuffering) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.2.dp,
+                                )
+                            } else {
+                                BableDimensionalIcon(
+                                    type = if (isVideoPlaying) BableIconType.PAUSE else BableIconType.PLAY,
+                                    size = 24.dp,
+                                    selected = true,
+                                    accentColor = Color.White,
+                                    contentDescription = if (isVideoPlaying) "Pause video" else "Play video",
+                                )
+                            }
                         }
-                        // Duration & animated progress bar
                         val infinite = rememberInfiniteTransition(label = "vid_prog")
                         val animProgress by infinite.animateFloat(
                             initialValue = 0.12f,
@@ -682,7 +842,11 @@ fun FeedPostItem(
                                 )
                             }
                             Text(
-                                text = if (isVideoPlaying) "Playing" else (post.videoDurationLabel ?: "0:30"),
+                                text = when {
+                                    isVideoBuffering -> "Buffering…"
+                                    isVideoPlaying -> "Playing"
+                                    else -> post.videoDurationLabel ?: "0:30"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                             )
@@ -770,6 +934,7 @@ fun FeedPostItem(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
+                        .bablePressScale(0.90f)
                         .clip(CircleShape)
                         .clickable(onClick = onShare),
                     contentAlignment = Alignment.Center,
@@ -785,6 +950,7 @@ fun FeedPostItem(
             Box(
                 modifier = Modifier
                     .size(44.dp)
+                    .bablePressScale(0.90f)
                     .testTag("save_button_${post.id}")
                     .clip(CircleShape)
                     .clickable(onClick = onToggleSave),
@@ -822,7 +988,9 @@ fun FeedPostItem(
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { if (isLong) captionExpanded = !captionExpanded }
+                    .clickable {
+                        if (isLong) captionExpanded = !captionExpanded else onOpenPost?.invoke()
+                    }
                     .padding(horizontal = 18.dp, vertical = 2.dp),
             )
         }
@@ -876,6 +1044,7 @@ private fun ActionMetricButton(
     val tokens = BableThemeTokens.colors
     Row(
         modifier = modifier
+            .bablePressScale(0.90f)
             .clip(RoundedCornerShape(BableRadii.pill))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -903,6 +1072,8 @@ private fun ActionMetricButton(
 @Composable
 fun CommentsBottomSheet(
     post: FeedPost,
+    loadStage: ProgressiveState<Unit> = ProgressiveState.Ready(Unit),
+    onRetry: () -> Unit = {},
     onDismiss: () -> Unit,
     onAddComment: (String) -> Unit,
     onToggleCommentLike: (String) -> Unit,
@@ -929,76 +1100,93 @@ fun CommentsBottomSheet(
                 color = tokens.textPrimary,
                 modifier = Modifier.padding(bottom = 12.dp),
             )
-            if (post.comments.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Start the conversation with a kind note.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textSecondary,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(260.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(post.comments, key = { it.id }) { comment ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.Top,
+
+            AnimatedContent(
+                targetState = loadStage,
+                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                label = "comments_stage",
+            ) { stage ->
+                when {
+                    stage is ProgressiveState.Loading && stage.cached == null -> {
+                        CommentsListSkeleton(modifier = Modifier.height(220.dp))
+                    }
+                    stage is ProgressiveState.Error && stage.cached == null -> {
+                        NetworkErrorRetryCard(message = stage.message, onRetry = onRetry)
+                    }
+                    post.comments.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 32.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            DigitalBeingAvatar(
-                                being = comment.authorBeing,
-                                size = 34.dp,
-                                onClick = { onOpenProfile(comment.authorId) },
+                            Text(
+                                text = "Start the conversation with a kind note.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textSecondary,
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = comment.authorUsername,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = tokens.textPrimary,
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            items(post.comments, key = { it.id }) { comment ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    DigitalBeingAvatar(
+                                        being = comment.authorBeing,
+                                        size = 34.dp,
+                                        onClick = { onOpenProfile(comment.authorId) },
                                     )
-                                    Text(
-                                        text = comment.timestampLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = tokens.textTertiary,
-                                    )
-                                }
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = comment.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = tokens.textPrimary,
-                                )
-                            }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clickable { onToggleCommentLike(comment.id) }
-                                    .padding(4.dp),
-                            ) {
-                                BableDimensionalIcon(
-                                    type = BableIconType.LIKE,
-                                    size = 16.dp,
-                                    selected = comment.isLiked,
-                                    accentColor = tokens.accentRose,
-                                    contentDescription = "Like comment",
-                                )
-                                if (comment.likesCount > 0) {
-                                    Text(
-                                        text = comment.likesCount.toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tokens.textTertiary,
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = comment.authorUsername,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = tokens.textPrimary,
+                                            )
+                                            Text(
+                                                text = comment.timestampLabel,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = tokens.textTertiary,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = comment.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = tokens.textPrimary,
+                                        )
+                                    }
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .bablePressScale(0.88f)
+                                            .clickable { onToggleCommentLike(comment.id) }
+                                            .padding(4.dp),
+                                    ) {
+                                        BableDimensionalIcon(
+                                            type = BableIconType.LIKE,
+                                            size = 16.dp,
+                                            selected = comment.isLiked,
+                                            accentColor = tokens.accentRose,
+                                            contentDescription = "Like comment",
+                                        )
+                                        if (comment.likesCount > 0) {
+                                            Text(
+                                                text = comment.likesCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = tokens.textTertiary,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1038,6 +1226,7 @@ fun CommentsBottomSheet(
                 Box(
                     modifier = Modifier
                         .size(36.dp)
+                        .bablePressScale(0.90f)
                         .testTag("send_comment_button")
                         .clip(CircleShape)
                         .background(if (draftComment.isNotBlank()) tokens.primary else tokens.surfaceSubtle)

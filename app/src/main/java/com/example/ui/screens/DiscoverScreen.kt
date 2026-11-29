@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,17 +20,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,21 +50,34 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.DiscoverCategory
 import com.example.data.model.FeedPost
 import com.example.data.model.UserProfile
+import com.example.data.network.ConnectivityBannerState
+import com.example.data.network.NetworkSimulationProfile
+import com.example.data.network.ProgressiveState
 import com.example.ui.components.BableMediaView
 import com.example.ui.components.BablePillButton
+import com.example.ui.components.ConnectivityStatusPill
 import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.components.DiscoverGridSkeleton
+import com.example.ui.components.NetworkErrorRetryCard
 import com.example.ui.components.VerifiedBeingDot
 import com.example.ui.components.formatCompactCount
 import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
+import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
+import kotlinx.coroutines.delay
 
 @Composable
 fun DiscoverScreen(
     currentUserId: String,
     users: Map<String, UserProfile>,
     posts: List<FeedPost>,
+    discoverStage: ProgressiveState<Unit>,
+    connectivityState: ConnectivityBannerState,
+    devProfile: NetworkSimulationProfile,
+    listState: LazyListState = rememberLazyListState(),
+    onRetry: () -> Unit,
     onOpenProfile: (String) -> Unit,
     onToggleFollow: (String) -> Unit,
     onOpenPost: (FeedPost) -> Unit,
@@ -65,6 +86,18 @@ fun DiscoverScreen(
     val tokens = BableThemeTokens.colors
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(DiscoverCategory.ALL) }
+    var isSearching by remember { mutableStateOf(false) }
+
+    // Smooth debounced search shimmer when network simulation has latency
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            isSearching = false
+        } else if (devProfile != NetworkSimulationProfile.CACHED) {
+            isSearching = true
+            delay((devProfile.latencyMs / 2).coerceIn(120L, 480L))
+            isSearching = false
+        }
+    }
 
     val suggestedBeings = remember(users, searchQuery, selectedCategory) {
         users.values
@@ -93,6 +126,7 @@ fun DiscoverScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background)
@@ -100,7 +134,7 @@ fun DiscoverScreen(
             .testTag("discover_screen"),
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
-        // Minimal Header + Search Bar
+        // Stage 1: Layout header & search always immediately interactive
         item(key = "discover_header") {
             Column(
                 modifier = Modifier
@@ -108,11 +142,20 @@ fun DiscoverScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = "Discover",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = tokens.textPrimary,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Discover",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = tokens.textPrimary,
+                    )
+                    AnimatedVisibility(visible = connectivityState != ConnectivityBannerState.ONLINE) {
+                        ConnectivityStatusPill(state = connectivityState)
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -170,6 +213,7 @@ fun DiscoverScreen(
                     val selected = category == selectedCategory
                     Box(
                         modifier = Modifier
+                            .bablePressScale(0.94f)
                             .testTag("category_${category.name.lowercase()}")
                             .clip(RoundedCornerShape(BableRadii.pill))
                             .background(if (selected) tokens.primary else tokens.surface)
@@ -191,118 +235,133 @@ fun DiscoverScreen(
             }
         }
 
-        // Recommended Beings Carousel
-        if (suggestedBeings.isNotEmpty()) {
-            item(key = "recommended_beings") {
-                Column(modifier = Modifier.padding(top = 18.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Recommended Beings",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = tokens.textPrimary,
-                        )
-                        Text(
-                            text = "${suggestedBeings.size} nearby",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.textTertiary,
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(suggestedBeings, key = { it.id }) { beingUser ->
-                            SuggestedBeingCard(
-                                user = beingUser,
-                                onOpenProfile = { onOpenProfile(beingUser.id) },
-                                onToggleFollow = { onToggleFollow(beingUser.id) },
+        // Stage 3 / 4 / 5 Progressive Content Area
+        val showSkeleton = (discoverStage is ProgressiveState.Loading && discoverStage.cached == null) || isSearching
+        val showError = discoverStage is ProgressiveState.Error && discoverStage.cached == null
+
+        if (showError) {
+            item(key = "discover_error") {
+                NetworkErrorRetryCard(
+                    message = (discoverStage as ProgressiveState.Error).message,
+                    onRetry = onRetry,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+        } else if (showSkeleton) {
+            item(key = "discover_skeleton") {
+                DiscoverGridSkeleton(modifier = Modifier.padding(top = 18.dp))
+            }
+        } else {
+            if (suggestedBeings.isNotEmpty()) {
+                item(key = "recommended_beings") {
+                    Column(modifier = Modifier.padding(top = 18.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Recommended Beings",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = tokens.textPrimary,
                             )
+                            Text(
+                                text = "${suggestedBeings.size} nearby",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textTertiary,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(suggestedBeings, key = { it.id }) { beingUser ->
+                                SuggestedBeingCard(
+                                    user = beingUser,
+                                    onOpenProfile = { onOpenProfile(beingUser.id) },
+                                    onToggleFollow = { onToggleFollow(beingUser.id) },
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Trending & Popular Editorial Grid
-        item(key = "trending_header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 22.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (selectedCategory == DiscoverCategory.ALL) "Trending Moments" else "${selectedCategory.label} Highlights",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = tokens.textPrimary,
-                )
-                Text(
-                    text = "${filteredPosts.size} posts",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textTertiary,
-                )
-            }
-        }
-
-        if (filteredPosts.isEmpty()) {
-            item(key = "discover_empty") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(36.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "No moments matched that vibe yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textSecondary,
-                    )
-                }
-            }
-        } else {
-            // Asymmetrical editorial grid rows (1 wide hero + paired 2-up tiles)
-            val hero = filteredPosts.first()
-            item(key = "hero_${hero.id}") {
-                DiscoverPostTile(
-                    post = hero,
-                    author = users[hero.authorId],
-                    aspectRatio = 16f / 10f,
-                    onClick = { onOpenPost(hero) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 5.dp),
-                )
-            }
-
-            val remainingPairs = filteredPosts.drop(1).chunked(2)
-            items(remainingPairs.size, key = { "pair_$it" }) { idx ->
-                val pair = remainingPairs[idx]
+            item(key = "trending_header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 22.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    pair.forEach { post ->
-                        DiscoverPostTile(
-                            post = post,
-                            author = users[post.authorId],
-                            aspectRatio = 0.88f,
-                            onClick = { onOpenPost(post) },
-                            modifier = Modifier.weight(1f),
+                    Text(
+                        text = if (selectedCategory == DiscoverCategory.ALL) "Trending Moments" else "${selectedCategory.label} Highlights",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = tokens.textPrimary,
+                    )
+                    Text(
+                        text = "${filteredPosts.size} posts",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textTertiary,
+                    )
+                }
+            }
+
+            if (filteredPosts.isEmpty()) {
+                item(key = "discover_empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(36.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No moments matched that vibe yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = tokens.textSecondary,
                         )
                     }
-                    if (pair.size == 1) {
-                        Spacer(Modifier.weight(1f))
+                }
+            } else {
+                val hero = filteredPosts.first()
+                item(key = "hero_${hero.id}") {
+                    DiscoverPostTile(
+                        post = hero,
+                        author = users[hero.authorId],
+                        aspectRatio = 16f / 10f,
+                        onClick = { onOpenPost(hero) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
+                    )
+                }
+
+                val remainingPairs = filteredPosts.drop(1).chunked(2)
+                items(remainingPairs.size, key = { "pair_$it" }) { idx ->
+                    val pair = remainingPairs[idx]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        pair.forEach { post ->
+                            DiscoverPostTile(
+                                post = post,
+                                author = users[post.authorId],
+                                aspectRatio = 0.88f,
+                                onClick = { onOpenPost(post) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -320,6 +379,7 @@ private fun SuggestedBeingCard(
     Column(
         modifier = Modifier
             .width(152.dp)
+            .bablePressScale(0.96f)
             .clip(RoundedCornerShape(BableRadii.lg))
             .background(tokens.surface)
             .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
@@ -385,6 +445,7 @@ private fun DiscoverPostTile(
     val media = post.mediaItems.firstOrNull()
     Box(
         modifier = modifier
+            .bablePressScale(0.97f)
             .aspectRatio(aspectRatio)
             .clip(RoundedCornerShape(BableRadii.lg))
             .background(tokens.surfaceElevated)

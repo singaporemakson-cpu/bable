@@ -1,12 +1,20 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +35,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,17 +48,23 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.model.NotificationGroup
 import com.example.data.model.NotificationItem
 import com.example.data.model.NotificationType
 import com.example.data.model.UserProfile
+import com.example.data.network.NetworkSimulationProfile
+import com.example.data.network.ProgressiveState
 import com.example.data.preferences.AppPreferences
 import com.example.ui.components.BableBrandMark
 import com.example.ui.components.BableIconCircleButton
 import com.example.ui.components.BablePillButton
 import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.components.NetworkErrorRetryCard
+import com.example.ui.components.NotificationsListSkeleton
 import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
+import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
 import com.example.ui.theme.ThemeMode
@@ -55,6 +73,8 @@ import com.example.ui.theme.ThemeMode
 fun NotificationsScreen(
     notifications: List<NotificationItem>,
     users: Map<String, UserProfile>,
+    notificationsStage: ProgressiveState<Unit>,
+    onRetry: () -> Unit,
     onBack: () -> Unit,
     onMarkAllRead: () -> Unit,
     onOpenProfile: (String) -> Unit,
@@ -107,49 +127,68 @@ fun NotificationsScreen(
         }
         HorizontalDivider(thickness = 0.8.dp, color = tokens.borderSubtle)
 
-        LazyColumn(
+        AnimatedContent(
+            targetState = notificationsStage,
+            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 12.dp),
-        ) {
-            if (todayItems.isNotEmpty()) {
-                item(key = "header_today") {
-                    Text(
-                        text = NotificationGroup.TODAY.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.textSecondary,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-                    )
+            label = "notif_stage",
+        ) { stage ->
+            when {
+                stage is ProgressiveState.Loading && stage.cached == null -> {
+                    NotificationsListSkeleton()
                 }
-                items(todayItems, key = { it.id }) { item ->
-                    NotificationRow(
-                        item = item,
-                        actor = users[item.actorId],
-                        onOpenProfile = { onOpenProfile(item.actorId) },
-                        onRespondFollowRequest = onRespondFollowRequest,
-                        onRespondRelationshipRequest = onRespondRelationshipRequest,
-                    )
+                stage is ProgressiveState.Error && stage.cached == null -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        NetworkErrorRetryCard(message = stage.message, onRetry = onRetry)
+                    }
                 }
-            }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                    ) {
+                        if (todayItems.isNotEmpty()) {
+                            item(key = "header_today") {
+                                Text(
+                                    text = NotificationGroup.TODAY.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tokens.textSecondary,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                                )
+                            }
+                            items(todayItems, key = { it.id }) { item ->
+                                NotificationRow(
+                                    item = item,
+                                    actor = users[item.actorId],
+                                    onOpenProfile = { onOpenProfile(item.actorId) },
+                                    onRespondFollowRequest = onRespondFollowRequest,
+                                    onRespondRelationshipRequest = onRespondRelationshipRequest,
+                                )
+                            }
+                        }
 
-            if (earlierItems.isNotEmpty()) {
-                item(key = "header_earlier") {
-                    Text(
-                        text = NotificationGroup.EARLIER.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.textSecondary,
-                        modifier = Modifier
-                            .padding(horizontal = 18.dp)
-                            .padding(top = 16.dp, bottom = 8.dp),
-                    )
-                }
-                items(earlierItems, key = { it.id }) { item ->
-                    NotificationRow(
-                        item = item,
-                        actor = users[item.actorId],
-                        onOpenProfile = { onOpenProfile(item.actorId) },
-                        onRespondFollowRequest = onRespondFollowRequest,
-                        onRespondRelationshipRequest = onRespondRelationshipRequest,
-                    )
+                        if (earlierItems.isNotEmpty()) {
+                            item(key = "header_earlier") {
+                                Text(
+                                    text = NotificationGroup.EARLIER.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tokens.textSecondary,
+                                    modifier = Modifier
+                                        .padding(horizontal = 18.dp)
+                                        .padding(top = 16.dp, bottom = 8.dp),
+                                )
+                            }
+                            items(earlierItems, key = { it.id }) { item ->
+                                NotificationRow(
+                                    item = item,
+                                    actor = users[item.actorId],
+                                    onOpenProfile = { onOpenProfile(item.actorId) },
+                                    onRespondFollowRequest = onRespondFollowRequest,
+                                    onRespondRelationshipRequest = onRespondRelationshipRequest,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -226,7 +265,6 @@ private fun NotificationRow(
                 style = MaterialTheme.typography.bodyMedium,
             )
 
-            // Interactive Request Actions
             if ((item.type == NotificationType.FOLLOW_REQUEST || item.type == NotificationType.RELATIONSHIP_REQUEST) && !item.actionResolved) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BablePillButton(
@@ -263,16 +301,21 @@ private fun NotificationRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     preferences: AppPreferences,
+    devNetworkProfile: NetworkSimulationProfile,
     onBack: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onTogglePushAlerts: (Boolean) -> Unit,
+    onSelectDevProfile: (NetworkSimulationProfile) -> Unit,
+    onClearDevCaches: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val tokens = BableThemeTokens.colors
+    var devLabExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -337,6 +380,7 @@ fun SettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .bablePressScale(0.95f)
                                     .testTag("theme_mode_${mode.name.lowercase()}")
                                     .clip(RoundedCornerShape(BableRadii.pill))
                                     .background(if (selected) tokens.primary else tokens.surfaceElevated)
@@ -392,6 +436,89 @@ fun SettingsScreen(
                 }
             }
 
+            // Development-Only Loading Simulation Lab (strictly excluded from release builds)
+            if (BuildConfig.DEBUG) {
+                item(key = "dev_loading_simulation") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(BableRadii.lg))
+                            .background(tokens.surface)
+                            .border(1.dp, tokens.primary.copy(alpha = 0.28f), RoundedCornerShape(BableRadii.lg))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { devLabExpanded = !devLabExpanded },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "DEV · Network & Loading Lab",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = tokens.primary,
+                                )
+                                Text(
+                                    text = "Active: ${devNetworkProfile.label} (${devNetworkProfile.description})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textSecondary,
+                                )
+                            }
+                            Text(
+                                text = if (devLabExpanded) "Hide" else "Configure",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.primary,
+                            )
+                        }
+
+                        AnimatedVisibility(visible = devLabExpanded) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(top = 6.dp),
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    NetworkSimulationProfile.entries.forEach { profile ->
+                                        val selected = profile == devNetworkProfile
+                                        Box(
+                                            modifier = Modifier
+                                                .bablePressScale(0.95f)
+                                                .testTag("dev_net_${profile.name.lowercase()}")
+                                                .clip(RoundedCornerShape(BableRadii.pill))
+                                                .background(if (selected) tokens.primary else tokens.surfaceElevated)
+                                                .border(
+                                                    1.dp,
+                                                    if (selected) tokens.primary else tokens.borderSubtle,
+                                                    RoundedCornerShape(BableRadii.pill),
+                                                )
+                                                .clickable { onSelectDevProfile(profile) }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(
+                                                text = profile.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) tokens.onPrimary else tokens.textPrimary,
+                                            )
+                                        }
+                                    }
+                                }
+                                BablePillButton(
+                                    text = "Clear In-Memory Caches (Re-test Skeletons)",
+                                    filled = false,
+                                    onClick = onClearDevCaches,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // About Card
             item(key = "about_bable") {
                 Column(
@@ -404,7 +531,7 @@ fun SettingsScreen(
                 ) {
                     BableBrandMark(showTagline = true)
                     Text(
-                        text = "Version 1.0 · Android-First Digital Being Social Network. Privacy-respecting relationships and replaceable backend architecture ready.",
+                        text = "Version 1.0 · Android-First Digital Being Social Network with progressive loading, fluid motion, and backend-ready services.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary,
                     )

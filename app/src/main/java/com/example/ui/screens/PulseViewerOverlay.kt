@@ -4,9 +4,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,11 +55,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.example.data.model.MediaSource
 import com.example.data.model.PulseStory
 import com.example.data.model.UserProfile
@@ -60,14 +72,17 @@ import com.example.ui.components.BablePillButton
 import com.example.ui.components.DigitalBeingAvatar
 import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
+import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
 import kotlinx.coroutines.delay
 
 /**
- * Fullscreen interactive Pulse (Stories) viewer supporting:
- * multi-segment progress bar, tap left/right navigation, press-and-hold pause,
- * swipe-down to close, floating reactions, and live message replies.
+ * Fluid fullscreen Pulse (Stories) viewer featuring:
+ * - Rubber-band vertical swipe-down-to-close with smooth scale & scrim fade
+ * - Animated horizontal transition between story users
+ * - Automatic preloading of the next story's media via Coil
+ * - Multi-segment progress bar, tap to advance, hold to pause, reactions & DM replies
  */
 @Composable
 fun PulseViewerOverlay(
@@ -80,6 +95,7 @@ fun PulseViewerOverlay(
 ) {
     BackHandler(onBack = onClose)
 
+    val context = LocalContext.current
     val initialIndex = pulses.indexOfFirst { it.id == initialPulseId }.coerceAtLeast(0)
     var storyIndex by remember { mutableIntStateOf(initialIndex) }
     var slideIndex by remember { mutableIntStateOf(0) }
@@ -87,6 +103,16 @@ fun PulseViewerOverlay(
     var isPaused by remember { mutableStateOf(false) }
     var replyText by remember { mutableStateOf("") }
     var floatingReaction by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    val animatedDragY by animateFloatAsState(
+        targetValue = dragOffsetY,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium),
+        label = "pulse_drag_y",
+    )
+    val dragScale = (1f - (animatedDragY / 1600f)).coerceIn(0.86f, 1f)
+    val scrimAlpha = (1f - (animatedDragY / 700f)).coerceIn(0.25f, 1f)
+    val cornerDp = ((animatedDragY / 18f).coerceIn(0f, 26f)).dp
 
     val currentStory = pulses.getOrNull(storyIndex) ?: run {
         onClose()
@@ -94,6 +120,16 @@ fun PulseViewerOverlay(
     }
     val currentSlide = currentStory.slides.getOrNull(slideIndex) ?: currentStory.slides.first()
     val author = users[currentStory.userId]
+
+    // Preload next story's media smoothly
+    LaunchedEffect(storyIndex, slideIndex) {
+        val nextMedia = currentStory.slides.getOrNull(slideIndex + 1)?.media
+            ?: pulses.getOrNull(storyIndex + 1)?.slides?.firstOrNull()?.media
+        if (nextMedia is MediaSource.ContentUri) {
+            val req = ImageRequest.Builder(context).data(nextMedia.uriString).build()
+            context.imageLoader.enqueue(req)
+        }
+    }
 
     LaunchedEffect(currentStory.id) {
         onMarkSeen(currentStory.id)
@@ -114,7 +150,6 @@ fun PulseViewerOverlay(
             delay(stepMs)
             progress = (progress + stepMs.toFloat() / totalMs).coerceAtMost(1f)
         }
-        // Advance to next slide or next story
         if (slideIndex + 1 < currentStory.slides.size) {
             slideIndex += 1
             progress = 0f
@@ -156,247 +191,286 @@ fun PulseViewerOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF100E18))
-            .pointerInput(Unit) {
-                var totalDrag = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { totalDrag = 0f },
-                    onVerticalDrag = { _, dragAmount ->
-                        totalDrag += dragAmount
-                        if (totalDrag > 140f) onClose()
-                    },
-                )
-            }
-            .pointerInput(storyIndex, slideIndex) {
-                detectTapGestures(
-                    onPress = {
-                        isPaused = true
-                        tryAwaitRelease()
-                        isPaused = false
-                    },
-                    onTap = { offset ->
-                        if (offset.x < size.width * 0.32f) goPrevious() else goNext()
-                    },
-                )
-            },
+            .background(Color(0xFF0C0A14).copy(alpha = scrimAlpha)),
     ) {
-        // Slide visual
-        BableMediaView(
-            media = currentSlide.media,
-            contentDescription = currentSlide.caption,
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        // Subtle readability scrim top & bottom
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xAA100E18),
-                            Color.Transparent,
-                            Color.Transparent,
-                            Color(0xCC100E18),
-                        ),
-                    ),
-                ),
-        )
-
-        // Top progress + author bar
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                currentStory.slides.forEachIndexed { idx, _ ->
-                    val segProgress = when {
-                        idx < slideIndex -> 1f
-                        idx == slideIndex -> progress
-                        else -> 0f
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.28f)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(segProgress)
-                                .height(3.dp)
-                                .clip(CircleShape)
-                                .background(Color.White),
-                        )
-                    }
+                .graphicsLayer {
+                    translationY = animatedDragY
+                    scaleX = dragScale
+                    scaleY = dragScale
                 }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (author != null) {
-                        DigitalBeingAvatar(being = author.being, size = 38.dp)
-                    }
-                    Column {
-                        Text(
-                            text = author?.displayName ?: "Bable Being",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
-                        )
-                        Text(
-                            text = buildString {
-                                append(currentSlide.timestampLabel)
-                                if (!currentSlide.moodTag.isNullOrBlank()) {
-                                    append(" · ")
-                                    append(currentSlide.moodTag)
-                                }
-                                if (isPaused) append(" · Paused")
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f),
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .testTag("close_pulse_button")
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .clickable(onClick = onClose),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BableDimensionalIcon(
-                        type = BableIconType.CLOSE,
-                        size = 18.dp,
-                        accentColor = Color.White,
-                        contentDescription = "Close Pulse",
-                    )
-                }
-            }
-        }
-
-        // Floating reaction pop
-        AnimatedVisibility(
-            visible = floatingReaction != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Text(
-                text = floatingReaction.orEmpty(),
-                fontSize = 68.sp,
-            )
-        }
-
-        // Bottom caption, quick reactions & reply input
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (currentSlide.caption.isNotBlank()) {
-                Text(
-                    text = currentSlide.caption,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White,
-                )
-            }
-
-            // Quick Reactions Row
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                listOf("🤍", "✨", "🌿", "🎶").forEach { reaction ->
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .clickable {
-                                floatingReaction = reaction
-                                if (author != null) {
-                                    onReply(author.id, currentSlide.caption, reaction)
-                                }
+                .clip(RoundedCornerShape(cornerDp))
+                .background(Color(0xFF100E18))
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { isPaused = true },
+                        onVerticalDrag = { _, dragAmount ->
+                            dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
+                        },
+                        onDragEnd = {
+                            if (dragOffsetY > 180f) {
+                                onClose()
+                            } else {
+                                dragOffsetY = 0f
+                                isPaused = false
                             }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    ) {
-                        Text(text = reaction, fontSize = 16.sp)
-                    }
-                }
-            }
-
-            // Reply bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(BableRadii.pill))
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(BableRadii.pill))
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicTextField(
-                    value = replyText,
-                    onValueChange = {
-                        replyText = it
-                        isPaused = it.isNotEmpty()
-                    },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                    cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.weight(1f),
-                    decorationBox = { inner ->
-                        if (replyText.isEmpty()) {
-                            Text(
-                                text = "Send a note to ${author?.displayName?.substringBefore(" ") ?: "being"}…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.7f),
-                            )
-                        }
-                        inner()
-                    },
-                )
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (replyText.isNotBlank()) Color(0xFFA996FF) else Color.White.copy(alpha = 0.12f))
-                        .clickable(enabled = replyText.isNotBlank()) {
-                            if (author != null) {
-                                onReply(author.id, currentSlide.caption, replyText)
-                            }
-                            replyText = ""
+                        },
+                        onDragCancel = {
+                            dragOffsetY = 0f
                             isPaused = false
                         },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BableDimensionalIcon(
-                        type = BableIconType.SEND,
-                        size = 16.dp,
-                        selected = true,
-                        accentColor = Color.White,
-                        contentDescription = "Send Pulse reply",
                     )
+                }
+                .pointerInput(storyIndex, slideIndex) {
+                    detectTapGestures(
+                        onPress = {
+                            isPaused = true
+                            tryAwaitRelease()
+                            isPaused = false
+                        },
+                        onTap = { offset ->
+                            if (offset.x < size.width * 0.32f) goPrevious() else goNext()
+                        },
+                    )
+                },
+        ) {
+            // Smooth transition between story users & slides
+            AnimatedContent(
+                targetState = Triple(storyIndex, slideIndex, currentSlide),
+                transitionSpec = {
+                    val forward = targetState.first > initialState.first ||
+                        (targetState.first == initialState.first && targetState.second >= initialState.second)
+                    if (targetState.first != initialState.first) {
+                        val dir = if (forward) 1 else -1
+                        (slideInHorizontally(tween(240)) { it / 3 * dir } + fadeIn(tween(200))) togetherWith
+                            (slideOutHorizontally(tween(200)) { -it / 4 * dir } + fadeOut(tween(160)))
+                    } else {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                    }
+                },
+                label = "pulse_slide_transition",
+            ) { (_, _, slide) ->
+                BableMediaView(
+                    media = slide.media,
+                    contentDescription = slide.caption,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            // Readability gradient
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xAA100E18),
+                                Color.Transparent,
+                                Color.Transparent,
+                                Color(0xCC100E18),
+                            ),
+                        ),
+                    ),
+            )
+
+            // Top progress + author bar
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    currentStory.slides.forEachIndexed { idx, _ ->
+                        val segProgress = when {
+                            idx < slideIndex -> 1f
+                            idx == slideIndex -> progress
+                            else -> 0f
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.28f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(segProgress)
+                                    .height(3.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (author != null) {
+                            DigitalBeingAvatar(being = author.being, size = 38.dp)
+                        }
+                        Column {
+                            Text(
+                                text = author?.displayName ?: "Bable Being",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                            )
+                            Text(
+                                text = buildString {
+                                    append(currentSlide.timestampLabel)
+                                    if (!currentSlide.moodTag.isNullOrBlank()) {
+                                        append(" · ")
+                                        append(currentSlide.moodTag)
+                                    }
+                                    if (isPaused) append(" · Paused")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .bablePressScale(0.90f)
+                            .testTag("close_pulse_button")
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BableDimensionalIcon(
+                            type = BableIconType.CLOSE,
+                            size = 18.dp,
+                            accentColor = Color.White,
+                            contentDescription = "Close Pulse",
+                        )
+                    }
+                }
+            }
+
+            // Floating reaction burst
+            AnimatedVisibility(
+                visible = floatingReaction != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                Text(
+                    text = floatingReaction.orEmpty(),
+                    fontSize = 68.sp,
+                )
+            }
+
+            // Bottom caption, quick reactions & reply bar
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (currentSlide.caption.isNotBlank()) {
+                    Text(
+                        text = currentSlide.caption,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White,
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("🤍", "✨", "🌿", "🎶").forEach { reaction ->
+                        Box(
+                            modifier = Modifier
+                                .bablePressScale(0.86f)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable {
+                                    floatingReaction = reaction
+                                    if (author != null) {
+                                        onReply(author.id, currentSlide.caption, reaction)
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(text = reaction, fontSize = 16.sp)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.pill))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(BableRadii.pill))
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicTextField(
+                        value = replyText,
+                        onValueChange = {
+                            replyText = it
+                            isPaused = it.isNotEmpty()
+                        },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                        cursorBrush = SolidColor(Color.White),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (replyText.isEmpty()) {
+                                Text(
+                                    text = "Send a note to ${author?.displayName?.substringBefore(" ") ?: "being"}…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                )
+                            }
+                            inner()
+                        },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .bablePressScale(0.90f)
+                            .clip(CircleShape)
+                            .background(if (replyText.isNotBlank()) Color(0xFFA996FF) else Color.White.copy(alpha = 0.12f))
+                            .clickable(enabled = replyText.isNotBlank()) {
+                                if (author != null) {
+                                    onReply(author.id, currentSlide.caption, replyText)
+                                }
+                                replyText = ""
+                                isPaused = false
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BableDimensionalIcon(
+                            type = BableIconType.SEND,
+                            size = 16.dp,
+                            selected = true,
+                            accentColor = Color.White,
+                            contentDescription = "Send Pulse reply",
+                        )
+                    }
                 }
             }
         }
@@ -441,7 +515,6 @@ fun CreatePulseSheet(
                 color = tokens.textPrimary,
             )
 
-            // Preview box
             val previewMedia: MediaSource = selectedUri?.let { MediaSource.ContentUri(it) }
                 ?: MediaSource.AmbientCanvas(
                     startColorHex = 0xFFEDE8FF,
@@ -465,6 +538,7 @@ fun CreatePulseSheet(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp)
+                        .bablePressScale(0.94f)
                         .clip(RoundedCornerShape(BableRadii.pill))
                         .background(tokens.surface.copy(alpha = 0.92f))
                         .clickable {
@@ -486,7 +560,6 @@ fun CreatePulseSheet(
                 }
             }
 
-            // Caption Input
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -514,7 +587,6 @@ fun CreatePulseSheet(
                 )
             }
 
-            // Mood chips
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

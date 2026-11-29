@@ -88,15 +88,38 @@ fun BableDimensionalIcon(
     val scale by animateFloatAsState(
         targetValue = if (selected) 1.09f else 1.0f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = 0.58f,
             stiffness = Spring.StiffnessMedium,
         ),
         label = "icon_scale_${type.name}",
     )
+    val tiltDegrees by animateFloatAsState(
+        targetValue = if (selected) {
+            when (type) {
+                BableIconType.LIKE -> -5f
+                BableIconType.DISCOVER, BableIconType.SETTINGS -> 8f
+                BableIconType.CREATE -> 4f
+                BableIconType.SAVE -> -4f
+                else -> 0f
+            }
+        } else {
+            0f
+        },
+        animationSpec = spring(
+            dampingRatio = 0.60f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "icon_tilt_${type.name}",
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (selected) (if (tokens.isDark) 0.30f else 0.22f) else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "icon_glow_${type.name}",
+    )
 
-    val highlightColor = Color.White.copy(alpha = if (tokens.isDark) 0.34f else 0.65f)
-    val deepShadeColor = Color.Black.copy(alpha = if (tokens.isDark) 0.32f else 0.14f)
-    val glowColor = activeTint.copy(alpha = if (selected) (if (tokens.isDark) 0.28f else 0.20f) else 0f)
+    val highlightColor = Color.White.copy(alpha = if (tokens.isDark) 0.36f else 0.68f)
+    val deepShadeColor = Color.Black.copy(alpha = if (tokens.isDark) 0.34f else 0.14f)
+    val glowColor = activeTint.copy(alpha = glowAlpha)
     val innerCutout = if (selected) tokens.onPrimary else tokens.surface
 
     Canvas(
@@ -105,6 +128,7 @@ fun BableDimensionalIcon(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                rotationZ = tiltDegrees
             }
             .then(
                 if (contentDescription != null) {
@@ -121,7 +145,7 @@ fun BableDimensionalIcon(
         val h = this.size.height
         val s = minOf(w, h)
 
-        if (selected && type in setOf(
+        if (glowAlpha > 0.01f && type in setOf(
                 BableIconType.HOME,
                 BableIconType.DISCOVER,
                 BableIconType.CREATE,
@@ -129,15 +153,16 @@ fun BableDimensionalIcon(
                 BableIconType.MY_BEING,
                 BableIconType.LIKE,
                 BableIconType.SAVE,
+                BableIconType.NOTIFICATIONS,
             )
         ) {
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(glowColor, Color.Transparent),
                     center = Offset(w * 0.5f, h * 0.52f),
-                    radius = s * 0.62f,
+                    radius = s * 0.66f,
                 ),
-                radius = s * 0.62f,
+                radius = s * 0.66f,
                 center = Offset(w * 0.5f, h * 0.52f),
             )
         }

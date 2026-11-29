@@ -16,6 +16,10 @@ import com.example.data.model.PulseStory
 import com.example.data.model.RelationshipInfo
 import com.example.data.model.RelationshipStatusType
 import com.example.data.model.UserProfile
+import com.example.data.network.ConnectivityBannerState
+import com.example.data.network.NetworkSimulationProfile
+import com.example.data.network.ProgressiveLoadingEngine
+import com.example.data.network.ProgressiveState
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.service.AuthService
@@ -30,16 +34,19 @@ import com.example.data.service.PostService
 import com.example.data.service.ProfileService
 import com.example.data.service.RelationshipService
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class BableViewModel(application: Application) : AndroidViewModel(application) {
 
-    // Replaceable service bindings (backed by MockBableRepository in phase 1)
+    // Replaceable service bindings (backed by deterministic MockBableRepository in phase 1)
     private val repository = MockBableRepository()
     private val authService: AuthService = repository
     private val profileService: ProfileService = repository
@@ -53,6 +60,7 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
     private val mediaUploadService: MediaUploadService = repository
 
     private val preferencesRepo = ThemePreferencesRepository(application.applicationContext)
+    val loadingEngine = ProgressiveLoadingEngine(application.applicationContext)
 
     val currentUserId: StateFlow<String> = authService.currentUserId
     val users: StateFlow<Map<String, UserProfile>> = profileService.users
@@ -63,11 +71,50 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
     val notifications: StateFlow<List<NotificationItem>> = notificationService.notifications
     val drafts: StateFlow<List<DraftPost>> = postService.drafts
 
+    val devNetworkProfile: StateFlow<NetworkSimulationProfile> = loadingEngine.devProfile
+
+    val connectivityState: StateFlow<ConnectivityBannerState> = combine(
+        loadingEngine.systemOnline,
+        loadingEngine.devProfile,
+    ) { online, profile ->
+        when {
+            !online || profile == NetworkSimulationProfile.OFFLINE -> ConnectivityBannerState.OFFLINE
+            profile == NetworkSimulationProfile.SLOW -> ConnectivityBannerState.SLOW
+            else -> ConnectivityBannerState.ONLINE
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = ConnectivityBannerState.ONLINE,
+    )
+
     val appPreferences: StateFlow<AppPreferences> = preferencesRepo.preferences.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AppPreferences(),
     )
+
+    // Progressive Stage States per destination (supporting Stage 1-5 + Retry + Cancellation)
+    private val _feedStage = MutableStateFlow<ProgressiveState<Unit>>(ProgressiveState.Ready(Unit))
+    val feedStage: StateFlow<ProgressiveState<Unit>> = _feedStage.asStateFlow()
+
+    private val _discoverStage = MutableStateFlow<ProgressiveState<Unit>>(ProgressiveState.Idle)
+    val discoverStage: StateFlow<ProgressiveState<Unit>> = _discoverStage.asStateFlow()
+
+    private val _messagesStage = MutableStateFlow<ProgressiveState<Unit>>(ProgressiveState.Idle)
+    val messagesStage: StateFlow<ProgressiveState<Unit>> = _messagesStage.asStateFlow()
+
+    private val _notificationsStage = MutableStateFlow<ProgressiveState<Unit>>(ProgressiveState.Idle)
+    val notificationsStage: StateFlow<ProgressiveState<Unit>> = _notificationsStage.asStateFlow()
+
+    private val _profileStages = MutableStateFlow<Map<String, ProgressiveState<Unit>>>(emptyMap())
+    val profileStages: StateFlow<Map<String, ProgressiveState<Unit>>> = _profileStages.asStateFlow()
+
+    private val _commentsStages = MutableStateFlow<Map<String, ProgressiveState<Unit>>>(emptyMap())
+    val commentsStages: StateFlow<Map<String, ProgressiveState<Unit>>> = _commentsStages.asStateFlow()
+
+    private val _chatStages = MutableStateFlow<Map<String, ProgressiveState<Unit>>>(emptyMap())
+    val chatStages: StateFlow<Map<String, ProgressiveState<Unit>>> = _chatStages.asStateFlow()
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
@@ -78,6 +125,24 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    // Track active cancellable screen jobs so leaving a screen cancels in-flight requests
+    private val activeJobs = mutableMapOf<String, Job>()
+
+    init {
+        // Warm initial home feed progressively on first launch
+        loadFeedProgressively(forceRefresh = false)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        activeJobs.values.forEach { it.cancel() }
+        loadingEngine.release()
+    }
+
+    fun cancelRequest(key: String) {
+        activeJobs.remove(key)?.cancel()
+    }
+
     fun clearBanner() {
         _statusBanner.value = null
     }
@@ -86,11 +151,141 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
         _statusBanner.value = message
     }
 
+    fun setDevNetworkProfile(profile: NetworkSimulationProfile) {
+        loadingEngine.setDevProfile(profile)
+        showBanner("Dev Network: ${profile.label}")
+    }
+
+    fun clearLoadingCaches() {
+        loadingEngine.clearCaches()
+        _discoverStage.value = ProgressiveState.Idle
+        _messagesStage.value = ProgressiveState.Idle
+        _notificationsStage.value = ProgressiveState.Idle
+        _profileStages.value = emptyMap()
+        _commentsStages.value = emptyMap()
+        _chatStages.value = emptyMap()
+        showBanner("Cleared in-memory caches")
+    }
+
+    fun loadFeedProgressively(forceRefresh: Boolean = false) {
+        val key = "feed_home"
+        activeJobs[key]?.cancel()
+        activeJobs[key] = viewModelScope.launch {
+            loadingEngine.executeProgressive(
+                requestKey = key,
+                cachedData = Unit,
+                forceRefresh = forceRefresh,
+                onState = { _feedStage.value = it },
+                loader = { Unit },
+            )
+        }
+    }
+
+    fun loadDiscoverProgressively(forceRefresh: Boolean = false) {
+        val key = "discover_main"
+        if (!forceRefresh && _discoverStage.value is ProgressiveState.Ready) return
+        activeJobs[key]?.cancel()
+        activeJobs[key] = viewModelScope.launch {
+            loadingEngine.executeProgressive(
+                requestKey = key,
+                cachedData = if (loadingEngine.isCached(key)) Unit else null,
+                forceRefresh = forceRefresh,
+                onState = { _discoverStage.value = it },
+                loader = { Unit },
+            )
+        }
+    }
+
+    fun loadMessagesProgressively(forceRefresh: Boolean = false) {
+        val key = "messages_inbox"
+        if (!forceRefresh && _messagesStage.value is ProgressiveState.Ready) return
+        activeJobs[key]?.cancel()
+        activeJobs[key] = viewModelScope.launch {
+            loadingEngine.executeProgressive(
+                requestKey = key,
+                cachedData = if (loadingEngine.isCached(key)) Unit else null,
+                forceRefresh = forceRefresh,
+                onState = { _messagesStage.value = it },
+                loader = { Unit },
+            )
+        }
+    }
+
+    fun loadNotificationsProgressively(forceRefresh: Boolean = false) {
+        val key = "notifications_list"
+        activeJobs[key]?.cancel()
+        activeJobs[key] = viewModelScope.launch {
+            loadingEngine.executeProgressive(
+                requestKey = key,
+                cachedData = if (loadingEngine.isCached(key)) Unit else null,
+                forceRefresh = forceRefresh,
+                onState = { _notificationsStage.value = it },
+                loader = { Unit },
+            )
+        }
+    }
+
+    fun loadProfileProgressively(userId: String, forceRefresh: Boolean = false) {
+        val key = "profile_$userId"
+        activeJobs[key]?.cancel()
+        activeJobs[key] = viewModelScope.launch {
+            loadingEngine.executeProgressive(
+                requestKey = key,
+                cachedData = if (loadingEngine.isCached(key)) Unit else null,
+                forceRefresh = forceRefresh,
+                onState = { state -> _profileStages.update { it + (userId to state) } },
+                loader = { Unit },
+            )
+        }
+    }
+
+    fun loadCommentsProgressively(postId: String, forceRefresh: Boolean = false) {
+        val key = "comments_$postId"
+        activeJobs[key]?.cancel()
+        activeJobs[key] = viewModelScope.launch {
+            loadingEngine.executeProgressive(
+                requestKey = key,
+                cachedData = if (loadingEngine.isCached(key)) Unit else null,
+                forceRefresh = forceRefresh,
+                onState = { state -> _commentsStages.update { it + (postId to state) } },
+                loader = { Unit },
+            )
+        }
+    }
+
+    fun loadChatProgressively(conversationId: String, forceRefresh: Boolean = false) {
+        val key = "chat_$conversationId"
+        activeJobs[key]?.cancel()
+        activeJobs[key] = viewModelScope.launch {
+            loadingEngine.executeProgressive(
+                requestKey = key,
+                cachedData = if (loadingEngine.isCached(key)) Unit else null,
+                forceRefresh = forceRefresh,
+                onState = { state -> _chatStages.update { it + (conversationId to state) } },
+                loader = { Unit },
+            )
+        }
+    }
+
     fun refreshFeed() {
         if (_isRefreshing.value) return
         viewModelScope.launch {
             _isRefreshing.value = true
-            feedService.refreshFeed()
+            loadingEngine.executeProgressive(
+                requestKey = "feed_refresh",
+                cachedData = Unit,
+                forceRefresh = true,
+                onState = { state ->
+                    if (state is ProgressiveState.Error) {
+                        showBanner(state.message)
+                    } else if (state is ProgressiveState.Ready) {
+                        showBanner("Feed synced just now")
+                    }
+                },
+                loader = {
+                    feedService.refreshFeed()
+                },
+            )
             _isRefreshing.value = false
         }
     }
@@ -128,6 +323,17 @@ class BableViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             postService.hidePost(postId)
             showBanner("Post hidden from your feed")
+        }
+    }
+
+    fun sharePostToBeing(participantId: String, post: FeedPost, authorName: String) {
+        viewModelScope.launch {
+            val convId = messagingService.getOrCreateConversation(participantId)
+            messagingService.sendTextMessage(
+                convId,
+                "Shared $authorName's moment: \"${post.caption.take(72)}\"",
+            )
+            showBanner("Shared moment to Messages")
         }
     }
 

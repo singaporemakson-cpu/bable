@@ -11,6 +11,7 @@ import com.example.data.model.DiscoverCategory
 import com.example.data.model.DraftPost
 import com.example.data.model.FeedPost
 import com.example.data.model.MediaSource
+import com.example.data.model.MessageDeliveryStatus
 import com.example.data.model.MessageType
 import com.example.data.model.NotificationGroup
 import com.example.data.model.NotificationItem
@@ -1009,49 +1010,81 @@ class MockBableRepository :
     override suspend fun sendTextMessage(conversationId: String, text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
+        val msgId = "msg_${System.currentTimeMillis()}"
         appendMessage(
             conversationId,
             ChatMessage(
-                id = "msg_${System.currentTimeMillis()}",
+                id = msgId,
                 senderId = meId,
                 type = MessageType.TEXT,
                 text = trimmed,
                 timestampLabel = "Now",
-                isRead = true,
+                isRead = false,
+                deliveryStatus = MessageDeliveryStatus.SENDING,
             ),
         )
+        delay(220)
+        updateMessageDelivery(conversationId, msgId, MessageDeliveryStatus.SENT, false)
+        delay(260)
+        updateMessageDelivery(conversationId, msgId, MessageDeliveryStatus.SEEN, true)
         simulateBeingReply(conversationId)
     }
 
     override suspend fun sendMediaMessage(conversationId: String, media: MediaSource, caption: String) {
+        val msgId = "msg_${System.currentTimeMillis()}"
         appendMessage(
             conversationId,
             ChatMessage(
-                id = "msg_${System.currentTimeMillis()}",
+                id = msgId,
                 senderId = meId,
                 type = MessageType.IMAGE,
                 text = caption.ifBlank { "Shared a photo" },
                 media = media,
                 timestampLabel = "Now",
-                isRead = true,
+                isRead = false,
+                deliveryStatus = MessageDeliveryStatus.SENDING,
             ),
         )
+        delay(320)
+        updateMessageDelivery(conversationId, msgId, MessageDeliveryStatus.SEEN, true)
         simulateBeingReply(conversationId)
     }
 
     override suspend fun sendVoiceMessage(conversationId: String, durationSec: Int) {
+        val msgId = "msg_${System.currentTimeMillis()}"
         appendMessage(
             conversationId,
             ChatMessage(
-                id = "msg_${System.currentTimeMillis()}",
+                id = msgId,
                 senderId = meId,
                 type = MessageType.VOICE,
                 text = "Voice note",
                 voiceDurationSec = durationSec.coerceAtLeast(3),
                 timestampLabel = "Now",
-                isRead = true,
+                isRead = false,
+                deliveryStatus = MessageDeliveryStatus.SENDING,
             ),
         )
+        delay(260)
+        updateMessageDelivery(conversationId, msgId, MessageDeliveryStatus.DELIVERED, false)
+    }
+
+    private fun updateMessageDelivery(
+        conversationId: String,
+        messageId: String,
+        status: MessageDeliveryStatus,
+        isRead: Boolean,
+    ) {
+        _conversations.update { list ->
+            list.map { conv ->
+                if (conv.id != conversationId) return@map conv
+                conv.copy(
+                    messages = conv.messages.map { m ->
+                        if (m.id == messageId) m.copy(deliveryStatus = status, isRead = isRead) else m
+                    },
+                )
+            }
+        }
     }
 
     override suspend fun sendPulseReply(participantId: String, pulseCaption: String, replyText: String) {

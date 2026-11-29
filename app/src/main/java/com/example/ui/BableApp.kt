@@ -2,6 +2,8 @@ package com.example.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,15 +19,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -35,13 +38,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.network.ProgressiveState
 import com.example.ui.components.BableBottomNavigationBar
 import com.example.ui.components.BableBrandMark
 import com.example.ui.components.BableNavigationRail
 import com.example.ui.components.BableTab
 import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.motion.BableMotion
+import com.example.ui.motion.rememberReducedMotion
 import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.CreatePostScreen
 import com.example.ui.screens.CreatePulseSheet
@@ -70,6 +78,7 @@ private sealed interface BableDestination {
 @Composable
 fun BableApp(viewModel: BableViewModel) {
     val tokens = BableThemeTokens.colors
+    val reducedMotion = rememberReducedMotion()
 
     val currentUserId by viewModel.currentUserId.collectAsStateWithLifecycle()
     val users by viewModel.users.collectAsStateWithLifecycle()
@@ -83,6 +92,22 @@ fun BableApp(viewModel: BableViewModel) {
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val connectivityState by viewModel.connectivityState.collectAsStateWithLifecycle()
+    val devNetworkProfile by viewModel.devNetworkProfile.collectAsStateWithLifecycle()
+
+    val feedStage by viewModel.feedStage.collectAsStateWithLifecycle()
+    val discoverStage by viewModel.discoverStage.collectAsStateWithLifecycle()
+    val messagesStage by viewModel.messagesStage.collectAsStateWithLifecycle()
+    val notificationsStage by viewModel.notificationsStage.collectAsStateWithLifecycle()
+    val profileStages by viewModel.profileStages.collectAsStateWithLifecycle()
+    val commentsStages by viewModel.commentsStages.collectAsStateWithLifecycle()
+    val chatStages by viewModel.chatStages.collectAsStateWithLifecycle()
+
+    // Hoisted scroll states preserve exact scroll position across tabs AND overlays!
+    val homeListState = rememberLazyListState()
+    val discoverListState = rememberLazyListState()
+    val messagesListState = rememberLazyListState()
+    val myBeingListState = rememberLazyListState()
 
     var selectedTab by remember { mutableStateOf(BableTab.HOME) }
     val overlayStack = remember { mutableStateListOf<BableDestination>() }
@@ -90,7 +115,7 @@ fun BableApp(viewModel: BableViewModel) {
     var showSplash by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        delay(650)
+        delay(580)
         showSplash = false
     }
 
@@ -98,6 +123,15 @@ fun BableApp(viewModel: BableViewModel) {
         if (statusBanner != null) {
             delay(2400)
             viewModel.clearBanner()
+        }
+    }
+
+    // Trigger progressive loading cleanly when entering Discover or Messages
+    LaunchedEffect(selectedTab) {
+        when (selectedTab) {
+            BableTab.DISCOVER -> viewModel.loadDiscoverProgressively()
+            BableTab.MESSAGES -> viewModel.loadMessagesProgressively()
+            else -> Unit
         }
     }
 
@@ -114,262 +148,355 @@ fun BableApp(viewModel: BableViewModel) {
         }
     }
 
+    val activeOverlay = overlayStack.lastOrNull()
+    val hasOverlay = activeOverlay != null
+
+    // Subtle Instagram-style background depth shift when a push destination opens over the tabs
+    val baseScale by animateFloatAsState(
+        targetValue = if (hasOverlay && !reducedMotion) 0.965f else 1f,
+        animationSpec = tween(BableMotion.STANDARD_MS, easing = FastOutSlowInEasing),
+        label = "base_depth_scale",
+    )
+    val baseDimAlpha by animateFloatAsState(
+        targetValue = if (hasOverlay) 0.24f else 0f,
+        animationSpec = tween(BableMotion.STANDARD_MS),
+        label = "base_dim_alpha",
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(tokens.background),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // Layer 1: Always-mounted 5-tab shell (preserves feed scroll position & tab state!)
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = baseScale
+                    scaleY = baseScale
+                },
+        ) {
             val isExpanded = maxWidth >= 840.dp
-            val activeOverlay = overlayStack.lastOrNull()
 
-            if (activeOverlay != null) {
-                when (activeOverlay) {
-                    is BableDestination.UserProfile -> {
-                        val profileUser = users[activeOverlay.userId]
-                        if (profileUser != null) {
-                            ProfileScreen(
-                                user = profileUser,
-                                isCurrentUser = profileUser.id == currentUserId,
-                                allUsers = users,
-                                userPosts = posts.filter { it.authorId == profileUser.id },
-                                savedPosts = posts.filter { it.isSaved },
-                                hapticsEnabled = appPreferences.hapticsEnabled,
-                                onBack = { popOverlay() },
-                                onOpenSettings = { pushOverlay(BableDestination.Settings) },
-                                onToggleFollow = { viewModel.toggleFollow(profileUser.id) },
-                                onMessageUser = {
-                                    viewModel.openOrCreateConversation(profileUser.id) { convId ->
-                                        pushOverlay(BableDestination.Chat(convId))
-                                    }
-                                },
-                                onOpenProfile = { uid ->
-                                    if (uid != profileUser.id) pushOverlay(BableDestination.UserProfile(uid))
-                                },
-                                onOpenPost = { post -> pushOverlay(BableDestination.PostDetail(post.id)) },
-                                onUpdateProfile = viewModel::updateProfile,
-                                onUpdateBeing = viewModel::updateDigitalBeing,
-                                onUpdateRelationship = viewModel::updateRelationship,
-                                onRequestMutualLink = viewModel::requestMutualRelationshipLink,
-                            )
-                        } else {
-                            popOverlay()
-                        }
-                    }
-
-                    is BableDestination.Chat -> {
-                        val conv = conversations.firstOrNull { it.id == activeOverlay.conversationId }
-                        val participant = conv?.let { users[it.participantId] }
-                        if (conv != null && participant != null) {
-                            ChatDetailScreen(
-                                currentUserId = currentUserId,
-                                conversation = conv,
-                                participant = participant,
-                                onBack = { popOverlay() },
-                                onOpenProfile = { uid -> pushOverlay(BableDestination.UserProfile(uid)) },
-                                onSendText = { text -> viewModel.sendTextMessage(conv.id, text) },
-                                onSendMedia = { uri -> viewModel.sendMediaMessage(conv.id, uri) },
-                                onSendVoice = { sec -> viewModel.sendVoiceMessage(conv.id, sec) },
-                                onReactMessage = { msgId, emoji -> viewModel.reactToMessage(conv.id, msgId, emoji) },
-                                onToggleMute = { viewModel.toggleMuteConversation(conv.id) },
-                                onClearChat = { viewModel.clearConversation(conv.id) },
-                            )
-                        } else {
-                            popOverlay()
-                        }
-                    }
-
-                    BableDestination.Notifications -> {
-                        NotificationsScreen(
-                            notifications = notifications,
+            val tabContent: @Composable (Modifier) -> Unit = { contentModifier ->
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        fadeIn(tween(if (reducedMotion) 90 else 190)) togetherWith
+                            fadeOut(tween(if (reducedMotion) 80 else 140))
+                    },
+                    modifier = contentModifier,
+                    label = "tab_switch",
+                ) { tab ->
+                    when (tab) {
+                        BableTab.HOME -> HomeScreen(
+                            currentUserId = currentUserId,
                             users = users,
-                            onBack = { popOverlay() },
-                            onMarkAllRead = viewModel::markAllNotificationsRead,
-                            onOpenProfile = { uid -> pushOverlay(BableDestination.UserProfile(uid)) },
-                            onRespondFollowRequest = viewModel::respondToFollowRequest,
-                            onRespondRelationshipRequest = viewModel::respondToRelationshipRequest,
-                        )
-                    }
-
-                    BableDestination.Settings -> {
-                        SettingsScreen(
-                            preferences = appPreferences,
-                            onBack = { popOverlay() },
-                            onSelectTheme = viewModel::setThemeMode,
-                            onToggleHaptics = viewModel::setHapticsEnabled,
-                            onTogglePushAlerts = viewModel::setPushAlertsEnabled,
-                        )
-                    }
-
-                    is BableDestination.PostDetail -> {
-                        val post = posts.firstOrNull { it.id == activeOverlay.postId }
-                        val author = post?.let { users[it.authorId] }
-                        if (post != null && author != null) {
-                            PostDetailOverlay(
-                                post = post,
-                                author = author,
-                                onBack = { popOverlay() },
-                                onOpenProfile = { uid -> pushOverlay(BableDestination.UserProfile(uid)) },
-                                onToggleLike = { viewModel.toggleLike(post.id) },
-                                onDoubleTapLike = { viewModel.doubleTapLike(post.id) },
-                                onToggleSave = { viewModel.toggleSave(post.id) },
-                                onAddComment = { text -> viewModel.addComment(post.id, text) },
-                                onToggleCommentLike = { cid -> viewModel.toggleCommentLike(post.id, cid) },
-                                onHidePost = {
-                                    viewModel.hidePost(post.id)
-                                    popOverlay()
-                                },
-                            )
-                        } else {
-                            popOverlay()
-                        }
-                    }
-
-                    is BableDestination.PulseViewer -> {
-                        PulseViewerOverlay(
+                            posts = posts,
                             pulses = pulses,
-                            initialPulseId = activeOverlay.pulseId,
-                            users = users,
-                            onMarkSeen = viewModel::markPulseSeen,
-                            onReply = viewModel::replyToPulse,
-                            onClose = { popOverlay() },
+                            feedStage = feedStage,
+                            commentsStages = commentsStages,
+                            connectivityState = connectivityState,
+                            unreadNotificationsCount = unreadNotifications,
+                            isRefreshing = isRefreshing,
+                            isLoadingMore = isLoadingMore,
+                            hasMoreFeed = hasMoreFeed,
+                            hapticsEnabled = appPreferences.hapticsEnabled,
+                            listState = homeListState,
+                            onRefresh = viewModel::refreshFeed,
+                            onRetryFeed = { viewModel.loadFeedProgressively(forceRefresh = true) },
+                            onLoadMore = viewModel::loadMorePosts,
+                            onOpenSearch = { selectedTab = BableTab.DISCOVER },
+                            onOpenNotifications = { pushOverlay(BableDestination.Notifications) },
+                            onOpenPulse = { pulseId -> pushOverlay(BableDestination.PulseViewer(pulseId)) },
+                            onCreatePulse = { showCreatePulseSheet = true },
+                            onOpenProfile = { uid ->
+                                if (uid == currentUserId) selectedTab = BableTab.MY_BEING
+                                else pushOverlay(BableDestination.UserProfile(uid))
+                            },
+                            onOpenPost = { post -> pushOverlay(BableDestination.PostDetail(post.id)) },
+                            onToggleLike = viewModel::toggleLike,
+                            onDoubleTapLike = viewModel::doubleTapLike,
+                            onToggleSave = viewModel::toggleSave,
+                            onLoadComments = viewModel::loadCommentsProgressively,
+                            onAddComment = viewModel::addComment,
+                            onToggleCommentLike = viewModel::toggleCommentLike,
+                            onShareToBeing = viewModel::sharePostToBeing,
+                            onHidePost = viewModel::hidePost,
                         )
-                    }
-                }
-            } else {
-                // Main 5-destination shell (NavigationRail on Expanded, BottomBar on Compact/Medium)
-                val tabContent: @Composable (Modifier) -> Unit = { contentModifier ->
-                    AnimatedContent(
-                        targetState = selectedTab,
-                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                        modifier = contentModifier,
-                        label = "tab_switch",
-                    ) { tab ->
-                        when (tab) {
-                            BableTab.HOME -> HomeScreen(
-                                currentUserId = currentUserId,
-                                users = users,
-                                posts = posts,
-                                pulses = pulses,
-                                unreadNotificationsCount = unreadNotifications,
-                                isRefreshing = isRefreshing,
-                                isLoadingMore = isLoadingMore,
-                                hasMoreFeed = hasMoreFeed,
-                                hapticsEnabled = appPreferences.hapticsEnabled,
-                                onRefresh = viewModel::refreshFeed,
-                                onLoadMore = viewModel::loadMorePosts,
-                                onOpenSearch = { selectedTab = BableTab.DISCOVER },
-                                onOpenNotifications = { pushOverlay(BableDestination.Notifications) },
-                                onOpenPulse = { pulseId -> pushOverlay(BableDestination.PulseViewer(pulseId)) },
-                                onCreatePulse = { showCreatePulseSheet = true },
-                                onOpenProfile = { uid ->
-                                    if (uid == currentUserId) selectedTab = BableTab.MY_BEING
-                                    else pushOverlay(BableDestination.UserProfile(uid))
-                                },
-                                onToggleLike = viewModel::toggleLike,
-                                onDoubleTapLike = viewModel::doubleTapLike,
-                                onToggleSave = viewModel::toggleSave,
-                                onAddComment = viewModel::addComment,
-                                onToggleCommentLike = viewModel::toggleCommentLike,
-                                onHidePost = viewModel::hidePost,
-                            )
 
-                            BableTab.DISCOVER -> DiscoverScreen(
-                                currentUserId = currentUserId,
-                                users = users,
-                                posts = posts,
-                                onOpenProfile = { uid ->
-                                    if (uid == currentUserId) selectedTab = BableTab.MY_BEING
-                                    else pushOverlay(BableDestination.UserProfile(uid))
-                                },
-                                onToggleFollow = viewModel::toggleFollow,
-                                onOpenPost = { post -> pushOverlay(BableDestination.PostDetail(post.id)) },
-                            )
+                        BableTab.DISCOVER -> DiscoverScreen(
+                            currentUserId = currentUserId,
+                            users = users,
+                            posts = posts,
+                            discoverStage = discoverStage,
+                            connectivityState = connectivityState,
+                            devProfile = devNetworkProfile,
+                            listState = discoverListState,
+                            onRetry = { viewModel.loadDiscoverProgressively(forceRefresh = true) },
+                            onOpenProfile = { uid ->
+                                if (uid == currentUserId) selectedTab = BableTab.MY_BEING
+                                else pushOverlay(BableDestination.UserProfile(uid))
+                            },
+                            onToggleFollow = viewModel::toggleFollow,
+                            onOpenPost = { post -> pushOverlay(BableDestination.PostDetail(post.id)) },
+                        )
 
-                            BableTab.CREATE -> CreatePostScreen(
-                                drafts = drafts,
-                                onSaveDraft = viewModel::saveDraft,
-                                onDeleteDraft = viewModel::deleteDraft,
-                                onPublish = { type, media, caption, title, vibe, privacy, cat, filter ->
-                                    viewModel.publishPost(
-                                        type = type,
-                                        mediaItems = media,
-                                        caption = caption,
-                                        textCardTitle = title,
-                                        locationOrVibe = vibe,
-                                        privacy = privacy,
-                                        category = cat,
-                                        filterTag = filter,
-                                        onPublished = { selectedTab = BableTab.HOME },
-                                    )
-                                },
-                            )
+                        BableTab.CREATE -> CreatePostScreen(
+                            drafts = drafts,
+                            onSaveDraft = viewModel::saveDraft,
+                            onDeleteDraft = viewModel::deleteDraft,
+                            onPublish = { type, media, caption, title, vibe, privacy, cat, filter ->
+                                viewModel.publishPost(
+                                    type = type,
+                                    mediaItems = media,
+                                    caption = caption,
+                                    textCardTitle = title,
+                                    locationOrVibe = vibe,
+                                    privacy = privacy,
+                                    category = cat,
+                                    filterTag = filter,
+                                    onPublished = { selectedTab = BableTab.HOME },
+                                )
+                            },
+                        )
 
-                            BableTab.MESSAGES -> MessagesScreen(
-                                currentUserId = currentUserId,
-                                users = users,
-                                conversations = conversations,
-                                onOpenConversation = { convId ->
-                                    viewModel.markConversationRead(convId)
+                        BableTab.MESSAGES -> MessagesScreen(
+                            currentUserId = currentUserId,
+                            users = users,
+                            conversations = conversations,
+                            messagesStage = messagesStage,
+                            connectivityState = connectivityState,
+                            listState = messagesListState,
+                            onRetry = { viewModel.loadMessagesProgressively(forceRefresh = true) },
+                            onOpenConversation = { convId ->
+                                viewModel.markConversationRead(convId)
+                                pushOverlay(BableDestination.Chat(convId))
+                            },
+                            onStartConversationWithUser = { uid ->
+                                viewModel.openOrCreateConversation(uid) { convId ->
                                     pushOverlay(BableDestination.Chat(convId))
-                                },
-                                onStartConversationWithUser = { uid ->
-                                    viewModel.openOrCreateConversation(uid) { convId ->
-                                        pushOverlay(BableDestination.Chat(convId))
-                                    }
-                                },
-                            )
-
-                            BableTab.MY_BEING -> {
-                                val me = users[currentUserId]
-                                if (me != null) {
-                                    ProfileScreen(
-                                        user = me,
-                                        isCurrentUser = true,
-                                        allUsers = users,
-                                        userPosts = posts.filter { it.authorId == me.id },
-                                        savedPosts = posts.filter { it.isSaved },
-                                        hapticsEnabled = appPreferences.hapticsEnabled,
-                                        onOpenSettings = { pushOverlay(BableDestination.Settings) },
-                                        onToggleFollow = {},
-                                        onMessageUser = {},
-                                        onOpenProfile = { uid ->
-                                            if (uid != currentUserId) pushOverlay(BableDestination.UserProfile(uid))
-                                        },
-                                        onOpenPost = { post -> pushOverlay(BableDestination.PostDetail(post.id)) },
-                                        onUpdateProfile = viewModel::updateProfile,
-                                        onUpdateBeing = viewModel::updateDigitalBeing,
-                                        onUpdateRelationship = viewModel::updateRelationship,
-                                        onRequestMutualLink = viewModel::requestMutualRelationshipLink,
-                                    )
                                 }
+                            },
+                        )
+
+                        BableTab.MY_BEING -> {
+                            val me = users[currentUserId]
+                            if (me != null) {
+                                ProfileScreen(
+                                    user = me,
+                                    isCurrentUser = true,
+                                    allUsers = users,
+                                    userPosts = posts.filter { it.authorId == me.id },
+                                    savedPosts = posts.filter { it.isSaved },
+                                    hapticsEnabled = appPreferences.hapticsEnabled,
+                                    listState = myBeingListState,
+                                    onOpenSettings = { pushOverlay(BableDestination.Settings) },
+                                    onToggleFollow = {},
+                                    onMessageUser = {},
+                                    onOpenProfile = { uid ->
+                                        if (uid != currentUserId) pushOverlay(BableDestination.UserProfile(uid))
+                                    },
+                                    onOpenPost = { post -> pushOverlay(BableDestination.PostDetail(post.id)) },
+                                    onUpdateProfile = viewModel::updateProfile,
+                                    onUpdateBeing = viewModel::updateDigitalBeing,
+                                    onUpdateRelationship = viewModel::updateRelationship,
+                                    onRequestMutualLink = viewModel::requestMutualRelationshipLink,
+                                )
                             }
                         }
                     }
                 }
+            }
 
-                if (isExpanded) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        BableNavigationRail(
+            if (isExpanded) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    BableNavigationRail(
+                        selectedTab = selectedTab,
+                        unreadMessagesCount = unreadMessages,
+                        onSelectTab = { selectedTab = it },
+                    )
+                    tabContent(Modifier.weight(1f).fillMaxSize())
+                }
+            } else {
+                Scaffold(
+                    containerColor = tokens.background,
+                    bottomBar = {
+                        BableBottomNavigationBar(
                             selectedTab = selectedTab,
                             unreadMessagesCount = unreadMessages,
                             onSelectTab = { selectedTab = it },
                         )
-                        tabContent(Modifier.weight(1f).fillMaxSize())
+                    },
+                ) { innerPadding ->
+                    tabContent(Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding()))
+                }
+            }
+        }
+
+        // Subtle scrim behind active overlay
+        if (baseDimAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = baseDimAlpha)),
+            )
+        }
+
+        // Layer 2: Animated Overlays (Slide Push, Modal Expand, or Pulse Zoom) with auto request cancellation
+        AnimatedContent(
+            targetState = activeOverlay,
+            transitionSpec = {
+                when {
+                    targetState is BableDestination.PulseViewer ->
+                        BableMotion.pulseEnter(reducedMotion) togetherWith fadeOut(tween(120))
+                    initialState is BableDestination.PulseViewer && targetState == null ->
+                        fadeIn(tween(120)) togetherWith BableMotion.pulseExit(reducedMotion)
+                    targetState is BableDestination.PostDetail ->
+                        BableMotion.modalExpandEnter(reducedMotion) togetherWith fadeOut(tween(120))
+                    initialState is BableDestination.PostDetail && targetState == null ->
+                        fadeIn(tween(120)) togetherWith BableMotion.modalExpandExit(reducedMotion)
+                    targetState != null ->
+                        BableMotion.screenPushEnter(reducedMotion) togetherWith fadeOut(tween(140))
+                    else ->
+                        fadeIn(tween(120)) togetherWith BableMotion.screenPushExit(reducedMotion)
+                }
+            },
+            label = "overlay_stack_transition",
+        ) { destination ->
+            when (destination) {
+                null -> Unit
+
+                is BableDestination.UserProfile -> {
+                    val uid = destination.userId
+                    LaunchedEffect(uid) { viewModel.loadProfileProgressively(uid) }
+                    DisposableEffect(uid) { onDispose { viewModel.cancelRequest("profile_$uid") } }
+
+                    val profileUser = users[uid]
+                    if (profileUser != null) {
+                        ProfileScreen(
+                            user = profileUser,
+                            isCurrentUser = profileUser.id == currentUserId,
+                            allUsers = users,
+                            userPosts = posts.filter { it.authorId == profileUser.id },
+                            savedPosts = posts.filter { it.isSaved },
+                            profileStage = profileStages[uid] ?: ProgressiveState.Loading(),
+                            hapticsEnabled = appPreferences.hapticsEnabled,
+                            onRetry = { viewModel.loadProfileProgressively(uid, forceRefresh = true) },
+                            onBack = { popOverlay() },
+                            onOpenSettings = { pushOverlay(BableDestination.Settings) },
+                            onToggleFollow = { viewModel.toggleFollow(profileUser.id) },
+                            onMessageUser = {
+                                viewModel.openOrCreateConversation(profileUser.id) { convId ->
+                                    pushOverlay(BableDestination.Chat(convId))
+                                }
+                            },
+                            onOpenProfile = { nextUid ->
+                                if (nextUid != profileUser.id) pushOverlay(BableDestination.UserProfile(nextUid))
+                            },
+                            onOpenPost = { post -> pushOverlay(BableDestination.PostDetail(post.id)) },
+                            onUpdateProfile = viewModel::updateProfile,
+                            onUpdateBeing = viewModel::updateDigitalBeing,
+                            onUpdateRelationship = viewModel::updateRelationship,
+                            onRequestMutualLink = viewModel::requestMutualRelationshipLink,
+                        )
                     }
-                } else {
-                    Scaffold(
-                        containerColor = tokens.background,
-                        bottomBar = {
-                            BableBottomNavigationBar(
-                                selectedTab = selectedTab,
-                                unreadMessagesCount = unreadMessages,
-                                onSelectTab = { selectedTab = it },
-                            )
-                        },
-                    ) { innerPadding ->
-                        tabContent(Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding()))
+                }
+
+                is BableDestination.Chat -> {
+                    val cid = destination.conversationId
+                    LaunchedEffect(cid) { viewModel.loadChatProgressively(cid) }
+                    DisposableEffect(cid) { onDispose { viewModel.cancelRequest("chat_$cid") } }
+
+                    val conv = conversations.firstOrNull { it.id == cid }
+                    val participant = conv?.let { users[it.participantId] }
+                    if (conv != null && participant != null) {
+                        ChatDetailScreen(
+                            currentUserId = currentUserId,
+                            conversation = conv,
+                            participant = participant,
+                            chatStage = chatStages[cid] ?: ProgressiveState.Loading(),
+                            onRetry = { viewModel.loadChatProgressively(cid, forceRefresh = true) },
+                            onBack = { popOverlay() },
+                            onOpenProfile = { uid -> pushOverlay(BableDestination.UserProfile(uid)) },
+                            onSendText = { text -> viewModel.sendTextMessage(conv.id, text) },
+                            onSendMedia = { uri -> viewModel.sendMediaMessage(conv.id, uri) },
+                            onSendVoice = { sec -> viewModel.sendVoiceMessage(conv.id, sec) },
+                            onReactMessage = { msgId, emoji -> viewModel.reactToMessage(conv.id, msgId, emoji) },
+                            onToggleMute = { viewModel.toggleMuteConversation(conv.id) },
+                            onClearChat = { viewModel.clearConversation(conv.id) },
+                        )
                     }
+                }
+
+                BableDestination.Notifications -> {
+                    LaunchedEffect(Unit) { viewModel.loadNotificationsProgressively() }
+                    DisposableEffect(Unit) { onDispose { viewModel.cancelRequest("notifications_list") } }
+
+                    NotificationsScreen(
+                        notifications = notifications,
+                        users = users,
+                        notificationsStage = notificationsStage,
+                        onRetry = { viewModel.loadNotificationsProgressively(forceRefresh = true) },
+                        onBack = { popOverlay() },
+                        onMarkAllRead = viewModel::markAllNotificationsRead,
+                        onOpenProfile = { uid -> pushOverlay(BableDestination.UserProfile(uid)) },
+                        onRespondFollowRequest = viewModel::respondToFollowRequest,
+                        onRespondRelationshipRequest = viewModel::respondToRelationshipRequest,
+                    )
+                }
+
+                BableDestination.Settings -> {
+                    SettingsScreen(
+                        preferences = appPreferences,
+                        devNetworkProfile = devNetworkProfile,
+                        onBack = { popOverlay() },
+                        onSelectTheme = viewModel::setThemeMode,
+                        onToggleHaptics = viewModel::setHapticsEnabled,
+                        onTogglePushAlerts = viewModel::setPushAlertsEnabled,
+                        onSelectDevProfile = viewModel::setDevNetworkProfile,
+                        onClearDevCaches = viewModel::clearLoadingCaches,
+                    )
+                }
+
+                is BableDestination.PostDetail -> {
+                    val pid = destination.postId
+                    LaunchedEffect(pid) { viewModel.loadCommentsProgressively(pid) }
+                    DisposableEffect(pid) { onDispose { viewModel.cancelRequest("comments_$pid") } }
+
+                    val post = posts.firstOrNull { it.id == pid }
+                    val author = post?.let { users[it.authorId] }
+                    if (post != null && author != null) {
+                        PostDetailOverlay(
+                            post = post,
+                            author = author,
+                            commentsStage = commentsStages[pid] ?: ProgressiveState.Loading(),
+                            onRetryComments = { viewModel.loadCommentsProgressively(pid, forceRefresh = true) },
+                            onBack = { popOverlay() },
+                            onOpenProfile = { uid -> pushOverlay(BableDestination.UserProfile(uid)) },
+                            onToggleLike = { viewModel.toggleLike(post.id) },
+                            onDoubleTapLike = { viewModel.doubleTapLike(post.id) },
+                            onToggleSave = { viewModel.toggleSave(post.id) },
+                            onAddComment = { text -> viewModel.addComment(post.id, text) },
+                            onToggleCommentLike = { cid -> viewModel.toggleCommentLike(post.id, cid) },
+                            onHidePost = {
+                                viewModel.hidePost(post.id)
+                                popOverlay()
+                            },
+                        )
+                    }
+                }
+
+                is BableDestination.PulseViewer -> {
+                    PulseViewerOverlay(
+                        pulses = pulses,
+                        initialPulseId = destination.pulseId,
+                        users = users,
+                        onMarkSeen = viewModel::markPulseSeen,
+                        onReply = viewModel::replyToPulse,
+                        onClose = { popOverlay() },
+                    )
                 }
             }
         }
@@ -412,7 +539,7 @@ fun BableApp(viewModel: BableViewModel) {
         // Native-Feel Animated Launch Splash Overlay
         AnimatedVisibility(
             visible = showSplash,
-            exit = fadeOut(tween(320)),
+            exit = fadeOut(tween(300)),
         ) {
             val myBeing = users[currentUserId]?.being
             Box(

@@ -33,12 +33,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.icons.BableDimensionalIcon
 import com.example.ui.icons.BableIconType
+import com.example.ui.motion.bablePressScale
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
 
@@ -94,10 +96,17 @@ fun BableBottomNavigationBar(
                     label = "pill_bg_${tab.name}",
                 )
 
+                val iconLift by animateDpAsState(
+                    targetValue = if (isSelected && !isCreate) (-2).dp else 0.dp,
+                    animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+                    label = "lift_${tab.name}",
+                )
+
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .testTag(tab.testTag)
+                        .bablePressScale(pressedScale = 0.92f)
                         .clip(RoundedCornerShape(BableRadii.md))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -108,6 +117,7 @@ fun BableBottomNavigationBar(
                 ) {
                     Box(
                         modifier = Modifier
+                            .graphicsLayer { translationY = iconLift.toPx() }
                             .width(if (isCreate) 44.dp else pillWidth)
                             .height(if (isCreate) 36.dp else 32.dp)
                             .clip(RoundedCornerShape(if (isCreate) 14.dp else BableRadii.pill))
