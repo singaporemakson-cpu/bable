@@ -30,6 +30,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AlternateEmail
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Checkbox
@@ -54,30 +57,52 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.data.firebase.AuthInputValidator
 import com.example.data.firebase.GoogleAuthManager
 import com.example.data.firebase.GoogleSignInOutcome
+import com.example.data.firebase.PhoneAuthManager
+import com.example.data.firebase.PhoneOtpSendOutcome
+import com.example.data.firebase.PhoneOtpVerifyOutcome
 import com.example.data.firebase.UsernameStatus
 import com.example.data.firebase.UsernameValidator
 import com.example.data.model.BeingAccessory
 import com.example.data.model.BeingExpression
 import com.example.data.model.DigitalBeingConfig
+import com.example.ui.components.AuthBannerTone
+import com.example.ui.components.AuthChannel
+import com.example.ui.components.AuthChannelTabs
+import com.example.ui.components.AuthDividerWithOr
+import com.example.ui.components.AuthMode
+import com.example.ui.components.AuthModeSegmentedControl
+import com.example.ui.components.AuthStatusBanner
+import com.example.ui.components.BableAuthTextField
 import com.example.ui.components.BableBrandMark
+import com.example.ui.components.BablePasswordField
 import com.example.ui.components.BablePillButton
+import com.example.ui.components.CountryDialCodePhoneField
+import com.example.ui.components.DEFAULT_DIAL_CODES
 import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.components.ForgotPasswordDialog
+import com.example.ui.components.GoogleSignInPrimaryButton
+import com.example.ui.components.OtpCodeVerificationSection
 import com.example.ui.theme.BableRadii
 import com.example.ui.theme.BableThemeTokens
 import com.example.ui.theme.bableAmbientAura
 import com.example.ui.theme.bableCosmicBackdrop
-import com.example.ui.theme.bableInteractiveLight
 import com.example.ui.theme.bableLuminousEdge
+import com.google.firebase.auth.PhoneAuthProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Futuristic Bable Sign-In entrance powered exclusively by Google Sign-In via Jetpack Credential Manager.
+ * Full Bable Authentication Experience:
+ * - Log In: Username / Email + Password, Phone + 6-digit SMS Code, Forgot Password reset
+ * - Sign Up: Email + Password + Unique Handle, or Phone + 6-digit SMS Code
+ * - Always-available Google Sign-In via Jetpack Credential Manager (GetSignInWithGoogleOption)
  */
 @Composable
 fun BableAuthScreen() {
@@ -85,8 +110,41 @@ fun BableAuthScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var isSigningIn by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var authMode by remember { mutableStateOf(AuthMode.LOG_IN) }
+    var authChannel by remember { mutableStateOf(AuthChannel.EMAIL_OR_USERNAME) }
+
+    // Form field states
+    var loginIdentifier by remember { mutableStateOf("") }
+    var loginPassword by remember { mutableStateOf("") }
+
+    var signupDisplayName by remember { mutableStateOf("") }
+    var signupUsername by remember { mutableStateOf("") }
+    var signupEmail by remember { mutableStateOf("") }
+    var signupPassword by remember { mutableStateOf("") }
+    var signupConfirmPassword by remember { mutableStateOf("") }
+    var acceptedTerms by remember { mutableStateOf(true) }
+
+    // Phone & 6-digit OTP verification state
+    var selectedCountry by remember { mutableStateOf(DEFAULT_DIAL_CODES.first()) }
+    var phoneDigits by remember { mutableStateOf("") }
+    var otpCode by remember { mutableStateOf("") }
+    var verificationId by remember { mutableStateOf<String?>(null) }
+    var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
+    var isOtpStep by remember { mutableStateOf(false) }
+
+    // Inline field validation & status banners
+    var fieldError by remember { mutableStateOf<String?>(null) }
+    var bannerMessage by remember { mutableStateOf<String?>(null) }
+    var bannerTone by remember { mutableStateOf(AuthBannerTone.INFO) }
+
+    var isPrimaryBusy by remember { mutableStateOf(false) }
+    var isGoogleBusy by remember { mutableStateOf(false) }
+
+    // Forgot password dialog state
+    var showForgotDialog by remember { mutableStateOf(false) }
+    var isSendingReset by remember { mutableStateOf(false) }
+    var resetFeedback by remember { mutableStateOf<String?>(null) }
+    var resetSuccess by remember { mutableStateOf(false) }
 
     val previewBeing = remember {
         DigitalBeingConfig(
@@ -104,52 +162,174 @@ fun BableAuthScreen() {
         GoogleAuthManager.attemptAutoSignIn(context)
     }
 
+    fun clearErrors() {
+        fieldError = null
+        bannerMessage = null
+    }
+
+    fun sendPhoneOtp(forceResend: Boolean) {
+        clearErrors()
+        if (!AuthInputValidator.isValidPhoneDigits(phoneDigits)) {
+            fieldError = "phone"
+            bannerTone = AuthBannerTone.ERROR
+            bannerMessage = "Enter a valid phone number (7–15 digits)."
+            return
+        }
+        if (authMode == AuthMode.SIGN_UP && !acceptedTerms) {
+            bannerTone = AuthBannerTone.ERROR
+            bannerMessage = "Please accept Bable's terms and privacy policy to continue."
+            return
+        }
+        val e164 = AuthInputValidator.formatE164(selectedCountry.dialCode, phoneDigits)
+        isPrimaryBusy = true
+        scope.launch {
+            val outcome = PhoneAuthManager.sendVerificationCode(
+                context = context,
+                e164PhoneNumber = e164,
+                resendToken = if (forceResend) resendToken else null,
+            )
+            isPrimaryBusy = false
+            when (outcome) {
+                is PhoneOtpSendOutcome.AutoVerified -> Unit
+                is PhoneOtpSendOutcome.CodeSent -> {
+                    verificationId = outcome.verificationId
+                    resendToken = outcome.resendToken
+                    otpCode = ""
+                    isOtpStep = true
+                    bannerTone = AuthBannerTone.SUCCESS
+                    bannerMessage = "Verification code sent to $e164."
+                }
+                is PhoneOtpSendOutcome.Error -> {
+                    bannerTone = AuthBannerTone.ERROR
+                    bannerMessage = outcome.message
+                }
+            }
+        }
+    }
+
+    fun verifyPhoneOtp() {
+        clearErrors()
+        val vid = verificationId
+        if (vid.isNullOrBlank()) {
+            bannerTone = AuthBannerTone.ERROR
+            bannerMessage = "Request a verification code first."
+            return
+        }
+        isPrimaryBusy = true
+        scope.launch {
+            val outcome = PhoneAuthManager.verifySmsCode(vid, otpCode)
+            isPrimaryBusy = false
+            when (outcome) {
+                is PhoneOtpVerifyOutcome.Success -> Unit
+                is PhoneOtpVerifyOutcome.Error -> {
+                    bannerTone = AuthBannerTone.ERROR
+                    bannerMessage = outcome.message
+                }
+            }
+        }
+    }
+
+    fun submitEmailOrUsernameForm() {
+        clearErrors()
+        if (authMode == AuthMode.LOG_IN) {
+            val trimmedId = loginIdentifier.trim()
+            val isEmail = trimmedId.contains("@") && AuthInputValidator.isValidEmail(trimmedId)
+            val isUsername = !trimmedId.contains("@") && UsernameValidator.validateLocally(trimmedId) == null
+            if (!isEmail && !isUsername) {
+                fieldError = "identifier"
+                bannerTone = AuthBannerTone.ERROR
+                bannerMessage = "Enter a valid @username or email address."
+                return
+            }
+            if (loginPassword.length < 6) {
+                fieldError = "password"
+                bannerTone = AuthBannerTone.ERROR
+                bannerMessage = "Enter your password (at least 6 characters)."
+                return
+            }
+            bannerTone = AuthBannerTone.INFO
+            bannerMessage = if (isUsername) {
+                "Enable Email/Password in Firebase Console and connect your @username lookup function to activate password login, or tap Continue with Google below."
+            } else {
+                "Enable Email/Password in Firebase Console (Authentication → Sign-in method) to activate email login, or tap Continue with Google below."
+            }
+        } else {
+            val cleanName = signupDisplayName.trim()
+            if (cleanName.length < 2) {
+                fieldError = "displayName"
+                bannerTone = AuthBannerTone.ERROR
+                bannerMessage = "Enter your display name (at least 2 characters)."
+                return
+            }
+            val usernameCheck = UsernameValidator.validateLocally(signupUsername)
+            if (usernameCheck != null) {
+                fieldError = "username"
+                bannerTone = AuthBannerTone.ERROR
+                bannerMessage = when (usernameCheck) {
+                    is UsernameStatus.Reserved -> "@${usernameCheck.normalized} is reserved by Bable."
+                    is UsernameStatus.Invalid -> usernameCheck.reason
+                    else -> "Choose a valid unique @username."
+                }
+                return
+            }
+            if (!AuthInputValidator.isValidEmail(signupEmail)) {
+                fieldError = "email"
+                bannerTone = AuthBannerTone.ERROR
+                bannerMessage = "Enter a valid email address."
+                return
+            }
+            if (signupPassword.length < 8) {
+                fieldError = "password"
+                bannerTone = AuthBannerTone.ERROR
+                bannerMessage = "Use at least 8 characters for your password."
+                return
+            }
+            if (signupPassword != signupConfirmPassword) {
+                fieldError = "confirmPassword"
+                bannerTone = AuthBannerTone.ERROR
+                bannerMessage = "Passwords do not match."
+                return
+            }
+            if (!acceptedTerms) {
+                bannerTone = AuthBannerTone.ERROR
+                bannerMessage = "Please accept Bable's terms and privacy policy."
+                return
+            }
+            bannerTone = AuthBannerTone.INFO
+            bannerMessage = "Form validated! Enable Email/Password in Firebase Console (Authentication → Sign-in method) to complete email registration, or tap Continue with Google below to create @${UsernameValidator.normalize(signupUsername)} now."
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(tokens.background)
-            .bableCosmicBackdrop(alphaScale = 1.2f)
+            .bableCosmicBackdrop(alphaScale = 1.15f)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
             .testTag("bable_auth_screen"),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopCenter,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 460.dp)
+                .widthIn(max = 480.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 28.dp, vertical = 32.dp),
+                .padding(horizontal = 22.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // Header: Compact floating Digital Being + Brand Mark
             DigitalBeingAvatar(
                 being = previewBeing,
-                size = 118.dp,
+                size = 86.dp,
                 animateFloat = true,
                 personalAtmosphere = true,
             )
-
             BableBrandMark(showTagline = true)
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Create your Being",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = tokens.textPrimary,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = "Sign in with Google to claim your globally unique Bable handle, sync moments in real time, and connect with Digital Beings.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.textSecondary,
-                    textAlign = TextAlign.Center,
-                )
-            }
-
+            // Main Luminous Auth Card
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -157,118 +337,377 @@ fun BableAuthScreen() {
                     .background(tokens.surface)
                     .bableLuminousEdge(cornerRadius = BableRadii.xl, active = true)
                     .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.xl))
-                    .padding(20.dp),
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bableInteractiveLight(
-                            glowColor = tokens.primary,
-                            pressedScale = 0.97f,
-                            restingGlowAlpha = 0.22f,
-                            spread = 14.dp,
-                        )
-                        .testTag("google_sign_in_button")
-                        .clip(RoundedCornerShape(BableRadii.pill))
-                        .background(tokens.primary)
-                        .clickable(enabled = !isSigningIn) {
-                            errorMessage = null
-                            isSigningIn = true
-                            scope.launch {
-                                val outcome = GoogleAuthManager.signInWithGoogle(context)
-                                isSigningIn = false
-                                when (outcome) {
-                                    is GoogleSignInOutcome.Success -> Unit
-                                    is GoogleSignInOutcome.Cancelled -> Unit
-                                    is GoogleSignInOutcome.NoSavedCredential -> {
-                                        errorMessage = "No Google account available on this device."
-                                    }
-                                    is GoogleSignInOutcome.Error -> {
-                                        errorMessage = outcome.message
-                                    }
-                                }
-                            }
-                        }
-                        .padding(vertical = 15.dp, horizontal = 20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isSigningIn) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = tokens.onPrimary,
-                            )
-                            Text(
-                                text = "Syncing with Google…",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = tokens.onPrimary,
-                            )
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "G",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color(0xFF4285F4),
+                AuthModeSegmentedControl(
+                    selectedMode = authMode,
+                    onSelectMode = { next ->
+                        authMode = next
+                        isOtpStep = false
+                        clearErrors()
+                    },
+                )
+
+                AuthChannelTabs(
+                    mode = authMode,
+                    selectedChannel = authChannel,
+                    onSelectChannel = { next ->
+                        authChannel = next
+                        isOtpStep = false
+                        clearErrors()
+                    },
+                )
+
+                AnimatedContent(
+                    targetState = Triple(authMode, authChannel, isOtpStep),
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(130)) },
+                    label = "auth_form_transition",
+                ) { (mode, channel, otpActive) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        when {
+                            // 6-digit SMS Verification Code Step (shared by Phone Login & Phone Signup)
+                            channel == AuthChannel.PHONE_CODE && otpActive -> {
+                                OtpCodeVerificationSection(
+                                    destinationLabel = AuthInputValidator.formatE164(
+                                        selectedCountry.dialCode,
+                                        phoneDigits,
+                                    ),
+                                    code = otpCode,
+                                    onCodeChange = {
+                                        otpCode = it
+                                        clearErrors()
+                                    },
+                                    isVerifying = isPrimaryBusy,
+                                    onVerifyClick = { verifyPhoneOtp() },
+                                    onResendClick = { sendPhoneOtp(forceResend = true) },
+                                    onChangeNumberClick = {
+                                        isOtpStep = false
+                                        otpCode = ""
+                                        clearErrors()
+                                    },
                                 )
                             }
-                            Text(
-                                text = "Continue with Google",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = tokens.onPrimary,
-                            )
+
+                            // LOG IN — Username or Email + Password
+                            mode == AuthMode.LOG_IN && channel == AuthChannel.EMAIL_OR_USERNAME -> {
+                                BableAuthTextField(
+                                    value = loginIdentifier,
+                                    onValueChange = {
+                                        loginIdentifier = it.take(120)
+                                        if (fieldError == "identifier") fieldError = null
+                                    },
+                                    label = "Username or email",
+                                    placeholder = "@your.being or you@example.com",
+                                    leadingIcon = Icons.Outlined.AlternateEmail,
+                                    errorText = if (fieldError == "identifier") "Enter a valid @username or email" else null,
+                                    keyboardType = KeyboardType.Email,
+                                    imeAction = ImeAction.Next,
+                                    testTag = "auth_identifier_input",
+                                )
+
+                                BablePasswordField(
+                                    value = loginPassword,
+                                    onValueChange = {
+                                        loginPassword = it.take(64)
+                                        if (fieldError == "password") fieldError = null
+                                    },
+                                    label = "Password",
+                                    placeholder = "Enter your password",
+                                    errorText = if (fieldError == "password") "Password must be at least 6 characters" else null,
+                                    imeAction = ImeAction.Done,
+                                    testTag = "auth_password_input",
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    Text(
+                                        text = "Forgot password?",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = tokens.primary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(BableRadii.pill))
+                                            .clickable {
+                                                resetFeedback = null
+                                                resetSuccess = false
+                                                showForgotDialog = true
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("auth_forgot_password_button"),
+                                    )
+                                }
+
+                                BablePillButton(
+                                    text = "Log In",
+                                    filled = true,
+                                    enabled = !isPrimaryBusy,
+                                    onClick = { submitEmailOrUsernameForm() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_submit_button"),
+                                )
+                            }
+
+                            // LOG IN — Phone + Verification Code
+                            mode == AuthMode.LOG_IN && channel == AuthChannel.PHONE_CODE -> {
+                                CountryDialCodePhoneField(
+                                    selectedCountry = selectedCountry,
+                                    onSelectCountry = { selectedCountry = it },
+                                    phoneDigits = phoneDigits,
+                                    onPhoneDigitsChange = {
+                                        phoneDigits = it
+                                        if (fieldError == "phone") fieldError = null
+                                    },
+                                    errorText = if (fieldError == "phone") "Enter a valid phone number" else null,
+                                )
+                                Text(
+                                    text = "We'll send a one-time 6-digit verification code via SMS to sign you in.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textSecondary,
+                                )
+                                BablePillButton(
+                                    text = if (isPrimaryBusy) "Sending code…" else "Send Verification Code",
+                                    filled = true,
+                                    enabled = !isPrimaryBusy,
+                                    onClick = { sendPhoneOtp(forceResend = false) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_send_code_button"),
+                                )
+                            }
+
+                            // SIGN UP — Email + Username + Password
+                            mode == AuthMode.SIGN_UP && channel == AuthChannel.EMAIL_OR_USERNAME -> {
+                                val localHandleState = remember(signupUsername) {
+                                    UsernameValidator.validateLocally(signupUsername)
+                                }
+                                BableAuthTextField(
+                                    value = signupDisplayName,
+                                    onValueChange = {
+                                        signupDisplayName = it.take(50)
+                                        if (fieldError == "displayName") fieldError = null
+                                    },
+                                    label = "Display name",
+                                    placeholder = "e.g. Sora Lin",
+                                    leadingIcon = Icons.Outlined.Person,
+                                    errorText = if (fieldError == "displayName") "Enter at least 2 characters" else null,
+                                    testTag = "auth_signup_name_input",
+                                )
+
+                                BableAuthTextField(
+                                    value = signupUsername,
+                                    onValueChange = {
+                                        signupUsername = it.take(30)
+                                        if (fieldError == "username") fieldError = null
+                                    },
+                                    label = "Unique username",
+                                    placeholder = "your.being",
+                                    leadingIcon = Icons.Outlined.AlternateEmail,
+                                    prefixText = "@",
+                                    errorText = when {
+                                        fieldError == "username" && localHandleState is UsernameStatus.Invalid ->
+                                            localHandleState.reason
+                                        fieldError == "username" && localHandleState is UsernameStatus.Reserved ->
+                                            "@${localHandleState.normalized} is reserved"
+                                        fieldError == "username" -> "Choose a valid username"
+                                        else -> null
+                                    },
+                                    helperText = if (signupUsername.isNotBlank() && localHandleState == null) {
+                                        "@${UsernameValidator.normalize(signupUsername)} format looks great"
+                                    } else {
+                                        "3–30 chars · letters, numbers, underscores, or periods"
+                                    },
+                                    testTag = "auth_signup_username_input",
+                                )
+
+                                BableAuthTextField(
+                                    value = signupEmail,
+                                    onValueChange = {
+                                        signupEmail = it.take(120)
+                                        if (fieldError == "email") fieldError = null
+                                    },
+                                    label = "Email address",
+                                    placeholder = "you@example.com",
+                                    leadingIcon = Icons.Outlined.Email,
+                                    errorText = if (fieldError == "email") "Enter a valid email address" else null,
+                                    keyboardType = KeyboardType.Email,
+                                    testTag = "auth_email_input",
+                                )
+
+                                BablePasswordField(
+                                    value = signupPassword,
+                                    onValueChange = {
+                                        signupPassword = it.take(64)
+                                        if (fieldError == "password") fieldError = null
+                                    },
+                                    label = "Password",
+                                    placeholder = "At least 8 characters",
+                                    showStrengthMeter = true,
+                                    errorText = if (fieldError == "password") "Use at least 8 characters" else null,
+                                    imeAction = ImeAction.Next,
+                                    testTag = "auth_password_input",
+                                )
+
+                                BablePasswordField(
+                                    value = signupConfirmPassword,
+                                    onValueChange = {
+                                        signupConfirmPassword = it.take(64)
+                                        if (fieldError == "confirmPassword") fieldError = null
+                                    },
+                                    label = "Confirm password",
+                                    placeholder = "Re-enter password",
+                                    errorText = if (fieldError == "confirmPassword") "Passwords do not match" else null,
+                                    imeAction = ImeAction.Done,
+                                    testTag = "auth_confirm_password_input",
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { acceptedTerms = !acceptedTerms },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = acceptedTerms,
+                                        onCheckedChange = { acceptedTerms = it },
+                                        colors = CheckboxDefaults.colors(checkedColor = tokens.primary),
+                                        modifier = Modifier.testTag("auth_terms_checkbox"),
+                                    )
+                                    Text(
+                                        text = "I accept Bable's Terms & Privacy Policy.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.textSecondary,
+                                    )
+                                }
+
+                                BablePillButton(
+                                    text = "Create Account",
+                                    filled = true,
+                                    enabled = !isPrimaryBusy,
+                                    onClick = { submitEmailOrUsernameForm() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_submit_button"),
+                                )
+                            }
+
+                            // SIGN UP — Phone + Verification Code
+                            else -> {
+                                BableAuthTextField(
+                                    value = signupDisplayName,
+                                    onValueChange = { signupDisplayName = it.take(50) },
+                                    label = "Display name",
+                                    placeholder = "e.g. Sora Lin",
+                                    leadingIcon = Icons.Outlined.Person,
+                                    testTag = "auth_signup_phone_name_input",
+                                )
+                                CountryDialCodePhoneField(
+                                    selectedCountry = selectedCountry,
+                                    onSelectCountry = { selectedCountry = it },
+                                    phoneDigits = phoneDigits,
+                                    onPhoneDigitsChange = {
+                                        phoneDigits = it
+                                        if (fieldError == "phone") fieldError = null
+                                    },
+                                    errorText = if (fieldError == "phone") "Enter a valid phone number" else null,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { acceptedTerms = !acceptedTerms },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = acceptedTerms,
+                                        onCheckedChange = { acceptedTerms = it },
+                                        colors = CheckboxDefaults.colors(checkedColor = tokens.primary),
+                                        modifier = Modifier.testTag("auth_phone_terms_checkbox"),
+                                    )
+                                    Text(
+                                        text = "I accept Bable's Terms & Privacy Policy.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.textSecondary,
+                                    )
+                                }
+                                BablePillButton(
+                                    text = if (isPrimaryBusy) "Sending code…" else "Send Verification Code",
+                                    filled = true,
+                                    enabled = !isPrimaryBusy,
+                                    onClick = { sendPhoneOtp(forceResend = false) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_send_code_button"),
+                                )
+                            }
                         }
                     }
                 }
 
-                AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(BableRadii.md))
-                            .background(tokens.accentRoseSoft.copy(alpha = 0.45f))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = "Sign-in error",
-                            tint = tokens.accentRose,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.textPrimary,
-                        )
-                    }
-                }
+                AuthStatusBanner(message = bannerMessage, tone = bannerTone)
+
+                AuthDividerWithOr()
+
+                GoogleSignInPrimaryButton(
+                    isLoading = isGoogleBusy,
+                    onClick = {
+                        clearErrors()
+                        isGoogleBusy = true
+                        scope.launch {
+                            val outcome = GoogleAuthManager.signInWithGoogle(context)
+                            isGoogleBusy = false
+                            when (outcome) {
+                                is GoogleSignInOutcome.Success -> Unit
+                                is GoogleSignInOutcome.Cancelled -> Unit
+                                is GoogleSignInOutcome.NoSavedCredential -> {
+                                    bannerTone = AuthBannerTone.ERROR
+                                    bannerMessage = "No Google account available on this device."
+                                }
+                                is GoogleSignInOutcome.Error -> {
+                                    bannerTone = AuthBannerTone.ERROR
+                                    bannerMessage = outcome.message
+                                }
+                            }
+                        }
+                    },
+                )
 
                 Text(
                     text = "Protected by Firebase Authentication & real-time Cloud Firestore security rules.",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textTertiary,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
+    }
+
+    if (showForgotDialog) {
+        val prefillEmail = if (loginIdentifier.contains("@")) loginIdentifier.trim() else ""
+        ForgotPasswordDialog(
+            initialEmail = prefillEmail,
+            isSending = isSendingReset,
+            feedbackMessage = resetFeedback,
+            feedbackSuccess = resetSuccess,
+            onDismiss = { showForgotDialog = false },
+            onSendReset = { emailToReset ->
+                isSendingReset = true
+                resetFeedback = null
+                scope.launch {
+                    val result = PhoneAuthManager.sendPasswordReset(emailToReset)
+                    isSendingReset = false
+                    result.onSuccess {
+                        resetSuccess = true
+                        resetFeedback = "Password reset link sent to ${emailToReset.trim()}."
+                    }.onFailure { err ->
+                        resetSuccess = false
+                        resetFeedback = err.message ?: "Could not send password reset email."
+                    }
+                }
+            },
+        )
     }
 }
 

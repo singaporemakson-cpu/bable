@@ -60,7 +60,12 @@ object GoogleAuthManager {
      * Silent returning-user sign-in using GetGoogleIdOption (strictly one option per request).
      */
     suspend fun attemptAutoSignIn(activityContext: Context): GoogleSignInOutcome {
-        val webClientId = activityContext.getString(R.string.default_web_client_id)
+        val webClientId = try {
+            activityContext.getString(R.string.default_web_client_id)
+        } catch (e: Exception) {
+            Log.w(TAG, "default_web_client_id missing during auto sign-in", e)
+            return GoogleSignInOutcome.NoSavedCredential
+        }
         val credentialManager = CredentialManager.create(activityContext)
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(true)
@@ -79,7 +84,12 @@ object GoogleAuthManager {
      * Explicit user-initiated Google Sign-In using GetSignInWithGoogleOption (strictly one option per request).
      */
     suspend fun signInWithGoogle(activityContext: Context): GoogleSignInOutcome {
-        val webClientId = activityContext.getString(R.string.default_web_client_id)
+        val webClientId = try {
+            activityContext.getString(R.string.default_web_client_id)
+        } catch (e: Exception) {
+            Log.e(TAG, "Google Sign-In configuration missing: default_web_client_id not found", e)
+            return GoogleSignInOutcome.Error("Google Sign-In configuration missing (google-services.json).")
+        }
         val credentialManager = CredentialManager.create(activityContext)
         val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
 
