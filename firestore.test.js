@@ -161,6 +161,26 @@ describe('Bable Firestore Security Rules', () => {
       })
     );
 
+    // Owner CAN increment/decrement own postsCount by ±1, but NOT jump by +5; Bob CANNOT change Alice's postsCount
+    await assertSucceeds(
+      aliceDb.collection('users').doc('alice').update({
+        postsCount: 1,
+        updatedAt: new Date(),
+      })
+    );
+    await assertFails(
+      aliceDb.collection('users').doc('alice').update({
+        postsCount: 6,
+        updatedAt: new Date(),
+      })
+    );
+    await assertFails(
+      bobDb.collection('users').doc('alice').update({
+        postsCount: 2,
+        updatedAt: new Date(),
+      })
+    );
+
     // Bob CAN increment Alice's followersCount by +1 (for follow action), but NOT by +10
     await assertSucceeds(
       bobDb.collection('users').doc('alice').update({
@@ -260,8 +280,21 @@ describe('Bable Firestore Security Rules', () => {
     const bobDb = dbFor('bob');
     const now = new Date();
 
-    // Alice publishes a public post and a private Close Beings post
-    await assertSucceeds(aliceDb.collection('posts').doc('post_public').set(validPostPayload('alice')));
+    // Alice publishes a public post (bundled media), an inline compressed photo post, and a Close Beings post
+    await assertSucceeds(
+      aliceDb.collection('posts').doc('post_public').set(
+        validPostPayload('alice', {
+          mediaItems: [{ kind: 'BUNDLED', drawableKey: 'architecture' }],
+        })
+      )
+    );
+    await assertSucceeds(
+      aliceDb.collection('posts').doc('post_inline').set(
+        validPostPayload('alice', {
+          mediaItems: [{ kind: 'INLINE_IMAGE', dataUri: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/' }],
+        })
+      )
+    );
     await assertSucceeds(
       aliceDb.collection('posts').doc('post_private').set(
         validPostPayload('alice', { visibility: 'CLOSE_BEINGS' })

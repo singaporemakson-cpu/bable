@@ -2,13 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -44,7 +39,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.example.data.links.BableDeepLinks
 import com.example.data.model.FeedPost
 import com.example.data.model.PostType
 import com.example.data.model.PulseStory
@@ -84,6 +79,7 @@ import com.example.data.model.UserProfile
 import com.example.data.network.ConnectivityBannerState
 import com.example.data.network.ProgressiveState
 import com.example.ui.components.BableBrandMark
+import com.example.ui.components.BableFeedVideoPlayer
 import com.example.ui.components.BableIconCircleButton
 import com.example.ui.components.BableMediaView
 import com.example.ui.components.CommentsListSkeleton
@@ -93,6 +89,7 @@ import com.example.ui.components.FeedPostSkeleton
 import com.example.ui.components.NetworkErrorRetryCard
 import com.example.ui.components.PulseRingState
 import com.example.ui.components.PulsesStripSkeleton
+import com.example.ui.components.copyTextToClipboard
 import com.example.ui.components.VerifiedBeingDot
 import com.example.ui.components.formatCompactCount
 import com.example.ui.components.shareTextViaAndroid
@@ -407,15 +404,37 @@ fun HomeScreen(
                     }
                 }
                 HorizontalDivider(thickness = 0.7.dp, color = tokens.borderSubtle)
+                val postLink = BableDeepLinks.postUrl(activeSharePost.id)
+                Text(
+                    text = postLink,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                SheetActionRow(
+                    icon = BableIconType.LINK_HEART,
+                    label = "Copy post link",
+                    onClick = {
+                        copyTextToClipboard(context, "Bable Post Link", postLink)
+                        shareSheetPost = null
+                    },
+                )
                 SheetActionRow(
                     icon = BableIconType.SHARE,
-                    label = "Share via Android apps…",
+                    label = "Share link via Android apps…",
                     onClick = {
                         shareSheetPost = null
+                        val captionSnippet = activeSharePost.caption.take(120)
+                        val shareBody = if (captionSnippet.isNotBlank()) {
+                            "${shareAuthor?.displayName ?: "Bable"} (@${shareAuthor?.username ?: "bable"}): \"$captionSnippet\"\n$postLink"
+                        } else {
+                            "View this moment on Bable: $postLink"
+                        }
                         shareTextViaAndroid(
                             context = context,
                             title = "Share from Bable",
-                            text = "${shareAuthor?.displayName ?: "Bable"} (@${shareAuthor?.username ?: "bable"}): \"${activeSharePost.caption}\"",
+                            text = shareBody,
                         )
                     },
                 )
@@ -536,7 +555,7 @@ private fun PulsesStrip(
                         size = 58.dp,
                         ringState = if (myPulse != null && !myPulse.isSeen) PulseRingState.UNSEEN else PulseRingState.SEEN,
                         showAddBadge = true,
-                        animateFloat = true,
+                        animateFloat = false,
                         contentDescription = "Your Pulse",
                         onClick = {
                             if (myPulse != null) onOpenPulse(myPulse.id) else onCreatePulse()
@@ -611,25 +630,16 @@ fun FeedPostItem(
     val tokens = BableThemeTokens.colors
     var showHeartBurst by remember { mutableStateOf(false) }
     var captionExpanded by remember { mutableStateOf(false) }
-    var isVideoPlaying by remember(post.id) { mutableStateOf(false) }
-    var isVideoBuffering by remember(post.id) { mutableStateOf(false) }
 
     LaunchedEffect(showHeartBurst) {
         if (showHeartBurst) {
-            delay(680)
+            delay(640)
             showHeartBurst = false
         }
     }
 
-    LaunchedEffect(isVideoBuffering) {
-        if (isVideoBuffering) {
-            delay(360)
-            isVideoBuffering = false
-            isVideoPlaying = true
-        }
-    }
-
-    val heartScale by animateFloatAsState(
+    // Deferred scale state: read strictly inside graphicsLayer so toggling heart never recomposes the card
+    val heartScaleState = animateFloatAsState(
         targetValue = if (showHeartBurst) 1.16f else 0.4f,
         animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
         label = "double_tap_heart",
@@ -706,32 +716,29 @@ fun FeedPostItem(
             }
         }
 
-        // Media Presentation (Double-tap like, single-tap opens Post Detail or toggles Video)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(BableRadii.lg))
-                .pointerInput(post.id) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            showHeartBurst = true
-                            onDoubleTapLike()
-                        },
-                        onTap = {
-                            if (post.type == PostType.VIDEO) {
-                                if (isVideoPlaying) {
-                                    isVideoPlaying = false
-                                } else {
-                                    isVideoBuffering = true
-                                }
-                            } else {
+        // Media Presentation (Double-tap like, single-tap opens Post Detail for non-video)
+        val mediaContainerModifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(BableRadii.lg))
+            .then(
+                if (post.type != PostType.VIDEO) {
+                    Modifier.pointerInput(post.id) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                showHeartBurst = true
+                                onDoubleTapLike()
+                            },
+                            onTap = {
                                 onOpenPost?.invoke()
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
                 },
-        ) {
+            )
+        Box(modifier = mediaContainerModifier) {
             when (post.type) {
                 PostType.CAROUSEL -> {
                     val pagerState = rememberPagerState(pageCount = { post.mediaItems.size.coerceAtLeast(1) })
@@ -787,100 +794,14 @@ fun FeedPostItem(
                 }
                 PostType.VIDEO -> {
                     val media = post.mediaItems.firstOrNull()
-                    Box(
+                    BableFeedVideoPlayer(
+                        media = media,
+                        durationLabel = post.videoDurationLabel,
+                        filterTag = post.filterTag,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(4f / 3f),
-                    ) {
-                        if (media != null) {
-                            BableMediaView(
-                                media = media,
-                                contentDescription = "Video moment",
-                                filterTag = post.filterTag,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color.Transparent, Color.Transparent, Color(0x8814121F)),
-                                    ),
-                                ),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xAA1B1829))
-                                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                                .clickable {
-                                    if (isVideoPlaying) isVideoPlaying = false else isVideoBuffering = true
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isVideoBuffering) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.2.dp,
-                                )
-                            } else {
-                                BableDimensionalIcon(
-                                    type = if (isVideoPlaying) BableIconType.PAUSE else BableIconType.PLAY,
-                                    size = 24.dp,
-                                    selected = true,
-                                    accentColor = Color.White,
-                                    contentDescription = if (isVideoPlaying) "Pause video" else "Play video",
-                                )
-                            }
-                        }
-                        val infinite = rememberInfiniteTransition(label = "vid_prog")
-                        val animProgress by infinite.animateFloat(
-                            initialValue = 0.12f,
-                            targetValue = 0.94f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(durationMillis = 8000, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart,
-                            ),
-                            label = "vid_bar",
-                        )
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(3.5.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.3f)),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(if (isVideoPlaying) animProgress else 0.18f)
-                                        .height(3.5.dp)
-                                        .clip(CircleShape)
-                                        .background(tokens.primary),
-                                )
-                            }
-                            Text(
-                                text = when {
-                                    isVideoBuffering -> "Buffering…"
-                                    isVideoPlaying -> "Playing"
-                                    else -> post.videoDurationLabel ?: "0:30"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                            )
-                        }
-                    }
+                    )
                 }
                 PostType.TEXT -> {
                     val media = post.mediaItems.firstOrNull()
@@ -935,86 +856,80 @@ fun FeedPostItem(
                         accentColor = tokens.accentRose,
                         glowMultiplier = 1.35f,
                         modifier = Modifier.graphicsLayer {
-                            scaleX = heartScale
-                            scaleY = heartScale
+                            val s = heartScaleState.value
+                            scaleX = s
+                            scaleY = s
                         },
                     )
                 }
             }
         }
 
-        // Action Bar
+        // Action Bar — Fixed-position Instagram-style icon row:
+        // Liking a post NEVER shifts Comment, Share, or Save horizontally!
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp),
+                .padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                ActionMetricButton(
+                FixedActionIconButton(
                     icon = BableIconType.LIKE,
-                    count = post.likesCount,
                     selected = post.isLiked,
                     accentColor = tokens.accentRose,
                     contentDescription = "Like post",
                     onClick = onToggleLike,
                     modifier = Modifier.testTag("like_button_${post.id}"),
                 )
-                ActionMetricButton(
+                FixedActionIconButton(
                     icon = BableIconType.COMMENT,
-                    count = post.comments.size,
                     selected = false,
                     accentColor = tokens.primary,
                     contentDescription = "Comments",
                     onClick = onOpenComments,
                     modifier = Modifier.testTag("comment_button_${post.id}"),
                 )
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .bableInteractiveLight(
-                            glowColor = tokens.primary,
-                            pressedScale = 0.90f,
-                            spread = 8.dp,
-                        )
-                        .clip(CircleShape)
-                        .clickable(onClick = onShare),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BableDimensionalIcon(
-                        type = BableIconType.SHARE,
-                        size = 21.dp,
-                        contentDescription = "Share post",
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .bableInteractiveLight(
-                        glowColor = tokens.primary,
-                        pressedScale = 0.90f,
-                        restingGlowAlpha = if (post.isSaved) 0.18f else 0f,
-                        spread = 9.dp,
-                    )
-                    .testTag("save_button_${post.id}")
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleSave),
-                contentAlignment = Alignment.Center,
-            ) {
-                BableDimensionalIcon(
-                    type = BableIconType.SAVE,
-                    size = 22.dp,
-                    selected = post.isSaved,
+                FixedActionIconButton(
+                    icon = BableIconType.SHARE,
+                    selected = false,
                     accentColor = tokens.primary,
-                    contentDescription = "Save post",
+                    contentDescription = "Share post",
+                    onClick = onShare,
+                    modifier = Modifier.testTag("share_button_${post.id}"),
                 )
             }
+
+            FixedActionIconButton(
+                icon = BableIconType.SAVE,
+                selected = post.isSaved,
+                accentColor = tokens.primary,
+                contentDescription = "Save post",
+                onClick = onToggleSave,
+                modifier = Modifier.testTag("save_button_${post.id}"),
+            )
+        }
+
+        // Dedicated Likes Row directly beneath the fixed icon bar (Instagram layout)
+        if (post.likesCount > 0) {
+            val likeLabel = if (post.likesCount == 1) {
+                "1 like"
+            } else {
+                "${formatCompactCount(post.likesCount)} likes"
+            }
+            Text(
+                text = likeLabel,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = tokens.textPrimary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 2.dp)
+                    .testTag("like_count_${post.id}"),
+            )
         }
 
         // Caption (Expandable)
@@ -1083,29 +998,26 @@ fun FeedPostItem(
 }
 
 @Composable
-private fun ActionMetricButton(
+private fun FixedActionIconButton(
     icon: BableIconType,
-    count: Int,
     selected: Boolean,
     accentColor: Color,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = BableThemeTokens.colors
-    Row(
+    Box(
         modifier = modifier
+            .size(48.dp)
             .bableInteractiveLight(
                 glowColor = accentColor,
-                pressedScale = 0.90f,
+                pressedScale = 0.89f,
                 restingGlowAlpha = if (selected) 0.16f else 0f,
                 spread = 8.dp,
             )
-            .clip(RoundedCornerShape(BableRadii.pill))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
         BableDimensionalIcon(
             type = icon,
@@ -1114,13 +1026,6 @@ private fun ActionMetricButton(
             accentColor = accentColor,
             contentDescription = contentDescription,
         )
-        if (count > 0) {
-            Text(
-                text = formatCompactCount(count),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) accentColor else tokens.textSecondary,
-            )
-        }
     }
 }
 

@@ -11,6 +11,11 @@ import com.example.data.firebase.GoogleAuthManager
 import com.example.data.firebase.ProfileBootstrapState
 import com.example.data.firebase.UsernameAlreadyTakenException
 import com.example.data.firebase.UsernameStatus
+import com.example.data.links.BableDeepLinkTarget
+import com.example.data.migration.BableBackendProvider
+import com.example.data.migration.BableBackendRepository
+import com.example.data.migration.BableDataMigrationManager
+import com.example.data.migration.BableMigrationReport
 import com.example.data.model.Conversation
 import com.example.data.model.DigitalBeingConfig
 import com.example.data.model.DiscoverCategory
@@ -69,8 +74,12 @@ class BableViewModel(
         db = FirebaseFirestore.getInstance(databaseId),
         uid = userId,
         userEmail = userEmail,
+        appContext = appContext.applicationContext,
+        databaseId = databaseId,
     )
-    private val authService: AuthService = repository
+    private val backendRepository: BableBackendRepository = repository
+    val activeBackendProvider: BableBackendProvider = backendRepository.backendProvider
+    private val authService: AuthService = backendRepository
     private val profileService: ProfileService = repository
     private val feedService: FeedService = repository
     private val postService: PostService = repository
@@ -149,6 +158,12 @@ class BableViewModel(
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _isMigrationBusy = MutableStateFlow(false)
+    val isMigrationBusy: StateFlow<Boolean> = _isMigrationBusy.asStateFlow()
+
+    private val _lastMigrationReport = MutableStateFlow<BableMigrationReport?>(null)
+    val lastMigrationReport: StateFlow<BableMigrationReport?> = _lastMigrationReport.asStateFlow()
 
     private val activeJobs = mutableMapOf<String, Job>()
 
@@ -423,7 +438,12 @@ class BableViewModel(
 
     fun publishPulse(media: MediaSource, caption: String, moodTag: String?) =
         launchSafe("Could not publish Pulse") {
-            feedService.publishPulse(media, caption, moodTag)
+            val preparedMedia = if (media is MediaSource.ContentUri) {
+                mediaUploadService.prepareMedia(media.uriString)
+            } else {
+                media
+            }
+            feedService.publishPulse(preparedMedia, caption, moodTag)
             showBanner("Your Pulse is live for 24h")
         }
 
@@ -445,7 +465,15 @@ class BableViewModel(
         onPublished: () -> Unit,
     ) = launchSafe("Could not publish moment") {
         val prepared = mediaItems.map { item ->
-            if (item is MediaSource.ContentUri) mediaUploadService.prepareMedia(item.uriString) else item
+            if (item is MediaSource.ContentUri) {
+                when (type) {
+                    PostType.VIDEO -> repository.prepareVideoMedia(item.uriString)
+                    PostType.CAROUSEL -> repository.prepareCarouselPhoto(item.uriString)
+                    else -> mediaUploadService.prepareMedia(item.uriString)
+                }
+            } else {
+                item
+            }
         }
         postService.publishPost(
             type = type,
@@ -457,8 +485,85 @@ class BableViewModel(
             category = category,
             filterTag = filterTag,
         )
-        showBanner("Moment synced to Bable")
+        showBanner("Moment saved online to Bable")
         onPublished()
+    }
+
+    fun exportMigrationSnapshotJson(onReady: (json: String, report: BableMigrationReport) -> Unit) {
+        if (_isMigrationBusy.value) return
+        viewModelScope.launch {
+            _isMigrationBusy.value = true
+            try {
+                val snapshot = backendRepository.exportMigrationSnapshot()
+                val json = BableDataMigrationManager.serializeSnapshot(snapshot)
+                val report = BableMigrationReport(
+                    action = "EXPORT",
+                    schemaVersion = snapshot.schemaVersion,
+                    usersCount = snapshot.users.size,
+                    postsCount = snapshot.posts.size,
+                    commentsCount = snapshot.totalCommentsCount,
+                    pulsesCount = snapshot.pulses.size,
+                    conversationsCount = snapshot.conversations.size,
+                    draftsCount = snapshot.drafts.size,
+                    details = "Exported ${snapshot.users.size} profiles, ${snapshot.posts.size} posts, " +
+                        "${snapshot.totalCommentsCount} comments, and ${snapshot.conversations.size} threads (schema v${snapshot.schemaVersion}).",
+                )
+                _lastMigrationReport.value = report
+                onReady(json, report)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showBanner(e.message ?: "Could not build migration snapshot")
+            } finally {
+                _isMigrationBusy.value = false
+            }
+        }
+    }
+
+    fun importMigrationSnapshotJson(rawJson: String) {
+        if (_isMigrationBusy.value) return
+        viewModelScope.launch {
+            _isMigrationBusy.value = true
+            try {
+                val parsed = BableDataMigrationManager.parseSnapshot(rawJson).getOrElse { err ->
+                    showBanner(err.message ?: "Invalid Bable migration snapshot file")
+                    return@launch
+                }
+                val report = backendRepository.importMigrationSnapshot(parsed)
+                _lastMigrationReport.value = report
+                showBanner(report.details)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showBanner(e.message ?: "Migration import failed")
+            } finally {
+                _isMigrationBusy.value = false
+            }
+        }
+    }
+
+    fun resolveDeepLink(
+        target: BableDeepLinkTarget,
+        onResolved: (userId: String?, postId: String?) -> Unit,
+    ) = launchSafe("Could not open link") {
+        when (target) {
+            is BableDeepLinkTarget.Profile -> {
+                val uid = repository.resolveUsernameToUserId(target.username)
+                if (uid != null) {
+                    onResolved(uid, null)
+                } else {
+                    showBanner("Profile @${target.username} not found")
+                }
+            }
+            is BableDeepLinkTarget.Post -> {
+                val found = repository.ensurePostLoaded(target.postId)
+                if (found) {
+                    onResolved(null, target.postId)
+                } else {
+                    showBanner("Moment not found or private")
+                }
+            }
+        }
     }
 
     fun saveDraft(

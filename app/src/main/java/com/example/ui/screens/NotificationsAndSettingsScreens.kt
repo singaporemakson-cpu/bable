@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -51,6 +54,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.data.migration.BableBackendProvider
+import com.example.data.migration.BableMigrationReport
+import com.example.data.migration.BableMigrationSnapshot
 import com.example.data.model.NotificationGroup
 import com.example.data.model.NotificationItem
 import com.example.data.model.NotificationType
@@ -342,6 +348,9 @@ fun SettingsScreen(
     currentUser: UserProfile? = null,
     preferences: AppPreferences,
     devNetworkProfile: NetworkSimulationProfile,
+    activeBackend: BableBackendProvider = BableBackendProvider.FIREBASE_FIRESTORE,
+    isMigrationBusy: Boolean = false,
+    lastMigrationReport: BableMigrationReport? = null,
     onBack: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onSelectGlowIntensity: (GlowIntensity) -> Unit,
@@ -349,12 +358,53 @@ fun SettingsScreen(
     onTogglePushAlerts: (Boolean) -> Unit,
     onSelectDevProfile: (NetworkSimulationProfile) -> Unit,
     onClearDevCaches: () -> Unit,
+    onExportMigrationSnapshot: (onReady: (json: String, report: BableMigrationReport) -> Unit) -> Unit = {},
+    onImportMigrationSnapshot: (rawJson: String) -> Unit = {},
     onSignOut: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val tokens = BableThemeTokens.colors
+    val context = LocalContext.current
     var devLabExpanded by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var pendingExportJson by remember { mutableStateOf<String?>(null) }
+    var localMigrationNotice by remember { mutableStateOf<String?>(null) }
+
+    val exportDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val json = pendingExportJson
+        pendingExportJson = null
+        if (uri != null && !json.isNullOrBlank()) {
+            val writeRes = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("Could not open destination file")
+            }
+            localMigrationNotice = if (writeRes.isSuccess) {
+                "Snapshot file saved successfully. Keep this JSON file to migrate to any future database."
+            } else {
+                "Could not write snapshot file: ${writeRes.exceptionOrNull()?.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    val importDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val readRes = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: error("Could not open snapshot file")
+            }
+            readRes.onSuccess { rawJson ->
+                localMigrationNotice = null
+                onImportMigrationSnapshot(rawJson)
+            }.onFailure { err ->
+                localMigrationNotice = "Could not read file: ${err.message ?: "invalid selection"}"
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -614,6 +664,102 @@ fun SettingsScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Data Portability & Future Database Migration
+            item(key = "data_migration_section") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BableRadii.lg))
+                        .background(tokens.surface)
+                        .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg))
+                        .padding(16.dp)
+                        .testTag("data_migration_card"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Data Migration & Portability",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.textPrimary,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(BableRadii.pill))
+                                .background(tokens.primarySoft)
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "Schema v${BableMigrationSnapshot.CURRENT_SCHEMA_VERSION}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.primary,
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Active database: ${activeBackend.displayName}. Bable uses a database-agnostic repository layer so you can export all profiles, posts, comments, pulses, messages, and drafts as portable JSON and migrate cleanly to another database (PostgreSQL, Supabase, or a custom cloud cluster) as Bable scales.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BablePillButton(
+                            text = if (isMigrationBusy) "Working…" else "Export Snapshot",
+                            filled = true,
+                            enabled = !isMigrationBusy,
+                            onClick = {
+                                localMigrationNotice = null
+                                onExportMigrationSnapshot { json, _ ->
+                                    pendingExportJson = json
+                                    val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+                                        .format(java.util.Date())
+                                    exportDocLauncher.launch("bable-migration-$stamp.json")
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("migration_export_button"),
+                        )
+                        BablePillButton(
+                            text = "Import Snapshot",
+                            filled = false,
+                            enabled = !isMigrationBusy,
+                            onClick = {
+                                importDocLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("migration_import_button"),
+                        )
+                    }
+
+                    val statusText = localMigrationNotice ?: lastMigrationReport?.details
+                    if (!statusText.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BableRadii.md))
+                                .background(tokens.surfaceElevated)
+                                .border(1.dp, tokens.primary.copy(alpha = 0.28f), RoundedCornerShape(BableRadii.md))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textPrimary,
+                            )
                         }
                     }
                 }

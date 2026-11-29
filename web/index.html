@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bable — Sync your life</title>
+  <meta name="description" content="Bable companion web app synced in real time with Bable for Android." />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <a href="#/" class="brand" id="brandHomeLink">
+        <span class="brand-orbs" aria-hidden="true"></span>
+        <span>
+          <strong>Bable</strong>
+          <small>Sync your life</small>
+        </span>
+      </a>
+      <div class="topbar-actions" id="authActions">
+        <button id="googleSignInBtn" class="pill-btn primary">Continue with Google</button>
+      </div>
+    </header>
+
+    <!-- Connecting orbital pill (GitHub / SpaceX style) -->
+    <div id="connectingBar" class="connecting-pill hidden" role="status" aria-live="polite">
+      <span class="orbit-spinner" aria-hidden="true"></span>
+      <span id="connectingText">Connecting to Bable…</span>
+    </div>
+
+    <div id="configWarning" class="notice-card hidden">
+      <h3>One quick setup step for Bable Web</h3>
+      <p>
+        Create a <code>web/firebase-config.js</code> file (copied from <code>web/firebase-config.example.js</code>)
+        using your Firebase Web App credentials from Firebase Console → Project Settings → Your apps → Web app.
+        It automatically connects to the exact same database as your Android app.
+      </p>
+    </div>
+
+    <main id="mainContent" class="main-container"></main>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

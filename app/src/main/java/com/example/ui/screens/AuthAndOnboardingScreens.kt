@@ -77,6 +77,7 @@ import com.example.ui.components.AuthDividerWithOr
 import com.example.ui.components.AuthStatusBanner
 import com.example.ui.components.BableAuthTextField
 import com.example.ui.components.BableBrandMark
+import com.example.ui.components.BableConnectingStatusPill
 import com.example.ui.components.BablePasswordField
 import com.example.ui.components.BablePillButton
 import com.example.ui.components.DigitalBeingAvatar
@@ -135,6 +136,7 @@ fun BableAuthScreen() {
     var bannerTone by remember { mutableStateOf(AuthBannerTone.INFO) }
     var isPrimaryBusy by remember { mutableStateOf(false) }
     var isGoogleBusy by remember { mutableStateOf(false) }
+    var isSilentConnecting by remember { mutableStateOf(false) }
 
     // Forgot password dialog state
     var showForgotDialog by remember { mutableStateOf(false) }
@@ -155,11 +157,16 @@ fun BableAuthScreen() {
         )
     }
 
-    // Attempt silent returning-user sign-in once on launch (GetGoogleIdOption)
+    // Attempt silent returning-user sign-in once on launch with a sleek "Connecting..." motion
     LaunchedEffect(Unit) {
         val job = launch {
-            delay(500)
-            GoogleAuthManager.attemptAutoSignIn(context)
+            delay(360)
+            isSilentConnecting = true
+            try {
+                GoogleAuthManager.attemptAutoSignIn(context)
+            } finally {
+                isSilentConnecting = false
+            }
         }
         GoogleAuthManager.registerAutoSignInJob(job)
     }
@@ -298,6 +305,12 @@ fun BableAuthScreen() {
                 personalAtmosphere = true,
             )
             BableBrandMark(showTagline = true)
+
+            // Sleek GitHub / SpaceX-style minimal connecting pill during silent sign-in or Google auth
+            BableConnectingStatusPill(
+                visible = isSilentConnecting || isGoogleBusy,
+                label = if (isGoogleBusy) "Connecting with Google…" else "Connecting to Bable…",
+            )
 
             // Single Clean Luminous Card
             Column(

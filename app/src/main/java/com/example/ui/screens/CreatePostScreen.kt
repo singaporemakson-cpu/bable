@@ -51,6 +51,7 @@ import com.example.data.model.DraftPost
 import com.example.data.model.MediaSource
 import com.example.data.model.PostPrivacy
 import com.example.data.model.PostType
+import com.example.ui.components.BableFeedVideoPlayer
 import com.example.ui.components.BableMediaView
 import com.example.ui.components.BablePillButton
 import com.example.ui.icons.BableDimensionalIcon
@@ -236,6 +237,8 @@ fun CreatePostScreen(
                     else -> selectedMedia.firstOrNull() ?: curatedSamples.first().second
                 }
 
+                val hasPickedVideo = selectedType == PostType.VIDEO && previewSource is MediaSource.ContentUri
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -244,13 +247,24 @@ fun CreatePostScreen(
                         .bableLuminousEdge(cornerRadius = BableRadii.lg, active = true)
                         .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg)),
                 ) {
-                    BableMediaView(
-                        media = previewSource,
-                        textTitle = if (selectedType == PostType.TEXT) textTitle else null,
-                        filterTag = selectedFilter,
-                        contentDescription = "Post preview",
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (hasPickedVideo) {
+                        BableFeedVideoPlayer(
+                            media = previewSource,
+                            durationLabel = (previewSource as? MediaSource.ContentUri)?.durationLabel,
+                            filterTag = selectedFilter,
+                            autoPlay = true,
+                            initiallyMuted = false,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        BableMediaView(
+                            media = previewSource,
+                            textTitle = if (selectedType == PostType.TEXT) textTitle else null,
+                            filterTag = selectedFilter,
+                            contentDescription = "Post preview",
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     if (selectedType == PostType.CAROUSEL && selectedMedia.size > 1) {
                         Box(
                             modifier = Modifier
@@ -267,7 +281,7 @@ fun CreatePostScreen(
                             )
                         }
                     }
-                    if (selectedType != PostType.TEXT) {
+                    if (selectedType != PostType.TEXT && !hasPickedVideo) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
@@ -294,7 +308,42 @@ fun CreatePostScreen(
                         ) {
                             BableDimensionalIcon(type = BableIconType.CAMERA, size = 17.dp, selected = true)
                             Text(
-                                text = if (selectedType == PostType.CAROUSEL) "Pick Photos" else "Android Gallery",
+                                text = when (selectedType) {
+                                    PostType.CAROUSEL -> "Pick Photos"
+                                    PostType.VIDEO -> "Pick Video"
+                                    else -> "Android Gallery"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.textPrimary,
+                            )
+                        }
+                    }
+                }
+
+                // When a video is selected, show Change Video pill cleanly outside the player chrome
+                if (hasPickedVideo) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .testTag("pick_gallery_media_button")
+                                .clip(RoundedCornerShape(BableRadii.pill))
+                                .background(tokens.surfaceElevated)
+                                .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.pill))
+                                .clickable {
+                                    singleMediaPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+                                    )
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BableDimensionalIcon(type = BableIconType.CAMERA, size = 16.dp, selected = true)
+                            Text(
+                                text = "Change Video",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = tokens.textPrimary,
                             )

@@ -23,11 +23,31 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.Bable"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Instagram-style shareable HTTPS links: https://bable.app/@username and https://bable.app/p/{postId} -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="bable.app" android:pathPrefix="/@" />
+                <data android:scheme="https" android:host="bable.app" android:pathPrefix="/u/" />
+                <data android:scheme="https" android:host="bable.app" android:pathPrefix="/p/" />
+            </intent-filter>
+
+            <!-- Direct Android app deep-link scheme: bable://u/{username} and bable://p/{postId} -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="bable" android:host="u" />
+                <data android:scheme="bable" android:host="p" />
             </intent-filter>
         </activity>
 

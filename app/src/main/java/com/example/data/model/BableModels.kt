@@ -231,7 +231,11 @@ enum class DiscoverCategory(val label: String) {
 
 sealed interface MediaSource {
     data class Drawable(@DrawableRes val resId: Int) : MediaSource
-    data class ContentUri(val uriString: String) : MediaSource
+    data class ContentUri(
+        val uriString: String,
+        val posterUri: String? = null,
+        val durationLabel: String? = null,
+    ) : MediaSource
     data class AmbientCanvas(
         val startColorHex: Long,
         val endColorHex: Long,

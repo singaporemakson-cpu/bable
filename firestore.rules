@@ -106,12 +106,12 @@ service cloud.firestore {
     function isValidUserBase(data, userId) {
       return data.keys().hasOnly(userAllowedKeys())
         && data.uid == userId
-        && isValidString(data.displayName, 1, 50)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50
         && isValidUsernameFormat(data.username)
         && !isReservedUsername(data.username)
-        && isValidString(data.bio, 0, 180)
-        && isValidString(data.pronouns, 0, 40)
-        && isValidString(data.website, 0, 120)
+        && data.bio is string && data.bio.size() <= 180
+        && data.pronouns is string && data.pronouns.size() <= 40
+        && data.website is string && data.website.size() <= 120
         && data.discoverable is bool
         && data.privateAccount is bool
         && data.showPronounsPublicly is bool
@@ -121,28 +121,28 @@ service cloud.firestore {
         && data.beingBodyColorHex is number
         && data.beingAuraColorHex is number
         && data.beingCheekColorHex is number
-        && isValidString(data.beingAccessory, 1, 32)
-        && isValidString(data.beingExpression, 1, 32)
-        && isValidString(data.beingMoodLabel, 0, 40)
-        && isOptionalString(data, 'avatarPhotoUri', 500)
-        && isOptionalString(data, 'avatarVideoUri', 500)
-        && isOptionalString(data, 'avatarVideoCoverUri', 500)
+        && data.beingAccessory is string && data.beingAccessory.size() >= 1 && data.beingAccessory.size() <= 32
+        && data.beingExpression is string && data.beingExpression.size() >= 1 && data.beingExpression.size() <= 32
+        && data.beingMoodLabel is string && data.beingMoodLabel.size() <= 40
+        && (!('avatarPhotoUri' in data) || data.avatarPhotoUri == null || (data.avatarPhotoUri is string && data.avatarPhotoUri.size() <= 500))
+        && (!('avatarVideoUri' in data) || data.avatarVideoUri == null || (data.avatarVideoUri is string && data.avatarVideoUri.size() <= 500))
+        && (!('avatarVideoCoverUri' in data) || data.avatarVideoCoverUri == null || (data.avatarVideoCoverUri is string && data.avatarVideoCoverUri.size() <= 500))
         && data.avatarVideoDurationMs is number && data.avatarVideoDurationMs >= 0 && data.avatarVideoDurationMs <= 10000
         && data.avatarVideoTrimStartMs is number && data.avatarVideoTrimStartMs >= 0 && data.avatarVideoTrimStartMs <= 10000
         && data.avatarVideoTrimEndMs is number && data.avatarVideoTrimEndMs >= 0 && data.avatarVideoTrimEndMs <= 10000
         && data.preferVideoAvatar is bool
-        && isValidString(data.atmosphere, 1, 32)
-        && isValidString(data.backgroundStyle, 1, 32)
-        && isOptionalNumber(data, 'accentColorHex')
-        && isValidString(data.gridColumns, 1, 32)
+        && data.atmosphere is string && data.atmosphere.size() >= 1 && data.atmosphere.size() <= 32
+        && data.backgroundStyle is string && data.backgroundStyle.size() >= 1 && data.backgroundStyle.size() <= 32
+        && (!('accentColorHex' in data) || data.accentColorHex == null || data.accentColorHex is number)
+        && data.gridColumns is string && data.gridColumns.size() >= 1 && data.gridColumns.size() <= 32
         && data.showMoodChip is bool
         && data.showHighlightsRow is bool
-        && isValidString(data.relationshipStatus, 1, 32)
-        && isValidString(data.relationshipCustomStatus, 0, 60)
+        && data.relationshipStatus is string && data.relationshipStatus.size() >= 1 && data.relationshipStatus.size() <= 32
+        && data.relationshipCustomStatus is string && data.relationshipCustomStatus.size() <= 60
         && data.relationshipPublic is bool
-        && isOptionalString(data, 'relationshipLinkedUserId', 128)
-        && isOptionalString(data, 'relationshipLinkedUsername', 30)
-        && isOptionalString(data, 'relationshipLinkedDisplayName', 50)
+        && (!('relationshipLinkedUserId' in data) || data.relationshipLinkedUserId == null || (data.relationshipLinkedUserId is string && data.relationshipLinkedUserId.size() <= 128))
+        && (!('relationshipLinkedUsername' in data) || data.relationshipLinkedUsername == null || (data.relationshipLinkedUsername is string && data.relationshipLinkedUsername.size() <= 30))
+        && (!('relationshipLinkedDisplayName' in data) || data.relationshipLinkedDisplayName == null || (data.relationshipLinkedDisplayName is string && data.relationshipLinkedDisplayName.size() <= 50))
         && data.relationshipMutuallyConfirmed is bool
         && data.highlights is list && data.highlights.size() <= 20
         && data.interests is list && data.interests.size() <= 10
@@ -151,8 +151,8 @@ service cloud.firestore {
         && data.postsCount is int && data.postsCount >= 0
         && data.online is bool
         && data.verifiedBeing is bool
-        && isValidTimestamp(data.createdAt)
-        && isValidTimestamp(data.updatedAt);
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidUserCreate(data, userId) {
@@ -164,10 +164,12 @@ service cloud.firestore {
     }
 
     function isValidUserOwnerUpdate(data, oldData, userId) {
-      return isValidUserBase(data, userId)
-        && data.uid == oldData.uid
+      return data.uid == oldData.uid
         && data.createdAt == oldData.createdAt
-        && data.verifiedBeing == oldData.verifiedBeing;
+        && data.verifiedBeing == oldData.verifiedBeing
+        && data.followersCount == oldData.followersCount
+        && data.postsCount == oldData.postsCount
+        && isValidUserBase(data, userId);
     }
 
     function isFollowerCounterUpdate(data, oldData) {
@@ -175,6 +177,14 @@ service cloud.firestore {
         && data.followersCount is int
         && data.followersCount >= 0
         && (data.followersCount == oldData.followersCount + 1 || data.followersCount == oldData.followersCount - 1)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isOwnerPostsCountUpdate(data, oldData) {
+      return data.diff(oldData).affectedKeys().hasOnly(['postsCount', 'updatedAt'])
+        && data.postsCount is int
+        && data.postsCount >= 0
+        && (data.postsCount == oldData.postsCount + 1 || data.postsCount == oldData.postsCount - 1)
         && isValidTimestamp(data.updatedAt);
     }
 
@@ -389,7 +399,7 @@ service cloud.firestore {
         && data.type in ['TEXT', 'IMAGE', 'VIDEO', 'VOICE', 'PULSE_REPLY']
         && isValidString(data.text, 0, 2000)
         && isOptionalString(data, 'mediaKind', 32)
-        && isOptionalString(data, 'mediaUri', 500)
+        && isOptionalString(data, 'mediaUri', 260000)
         && data.voiceDurationSec is int && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 600
         && data.read is bool
         && isOptionalString(data, 'reaction', 16)
@@ -420,8 +430,9 @@ service cloud.firestore {
       allow get: if isSignedIn();
       allow list: if isSignedIn() && (existing().discoverable == true || existing().uid == request.auth.uid);
       allow create: if isOwner(userId) && isValidUserCreate(incoming(), userId);
-      allow update: if (isOwner(userId) && isValidUserOwnerUpdate(incoming(), existing(), userId))
-        || (isSignedIn() && isFollowerCounterUpdate(incoming(), existing()));
+      allow update: if (isOwner(userId) && isOwnerPostsCountUpdate(incoming(), existing()))
+        || (isSignedIn() && isFollowerCounterUpdate(incoming(), existing()))
+        || (isOwner(userId) && isValidUserOwnerUpdate(incoming(), existing(), userId));
       allow delete: if false;
 
       match /private/{docId} {

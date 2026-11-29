@@ -44,7 +44,10 @@ sealed interface GoogleSignInOutcome {
     data class Success(val user: FirebaseUser) : GoogleSignInOutcome
     data object Cancelled : GoogleSignInOutcome
     data object NoSavedCredential : GoogleSignInOutcome
-    data class Error(val message: String) : GoogleSignInOutcome
+    data class Error(
+        val message: String,
+        val sha1Fingerprint: String? = null,
+    ) : GoogleSignInOutcome
 }
 
 object GoogleAuthManager {
@@ -209,7 +212,8 @@ object GoogleAuthManager {
             } else if (looksLikeDeveloperConfigMismatch(raw)) {
                 val sha1 = getAppSigningSha1(activity)
                 GoogleSignInOutcome.Error(
-                    buildShaMismatchMessage(raw, sha1),
+                    message = buildShaMismatchMessage(raw, sha1),
+                    sha1Fingerprint = sha1,
                 )
             } else {
                 GoogleSignInOutcome.Cancelled
@@ -221,7 +225,10 @@ object GoogleAuthManager {
                 GoogleSignInOutcome.NoSavedCredential
             } else if (looksLikeDeveloperConfigMismatch(raw)) {
                 val sha1 = getAppSigningSha1(activity)
-                GoogleSignInOutcome.Error(buildShaMismatchMessage(raw, sha1))
+                GoogleSignInOutcome.Error(
+                    message = buildShaMismatchMessage(raw, sha1),
+                    sha1Fingerprint = sha1,
+                )
             } else {
                 GoogleSignInOutcome.NoSavedCredential
             }
@@ -241,7 +248,10 @@ object GoogleAuthManager {
                 GoogleSignInOutcome.NoSavedCredential
             } else if (looksLikeDeveloperConfigMismatch(raw)) {
                 val sha1 = getAppSigningSha1(activity)
-                GoogleSignInOutcome.Error(buildShaMismatchMessage(raw, sha1))
+                GoogleSignInOutcome.Error(
+                    message = buildShaMismatchMessage(raw, sha1),
+                    sha1Fingerprint = sha1,
+                )
             } else {
                 GoogleSignInOutcome.Error(
                     raw.ifBlank { "Google Sign-In could not be completed. Check your internet and Google Play Services." },

@@ -1,6 +1,13 @@
 package com.example.data.firebase
 
+import android.content.Context
 import android.util.Log
+import com.example.data.media.BableMediaPersistence
+import com.example.data.migration.BableBackendProvider
+import com.example.data.migration.BableBackendRepository
+import com.example.data.migration.BableDataMigrationManager
+import com.example.data.migration.BableMigrationReport
+import com.example.data.migration.BableMigrationSnapshot
 import com.example.data.model.ChatMessage
 import com.example.data.model.CommentItem
 import com.example.data.model.Conversation
@@ -75,16 +82,11 @@ class FirestoreBableRepository(
     private val db: FirebaseFirestore,
     private val uid: String,
     private val userEmail: String,
-) : AuthService,
-    ProfileService,
-    FeedService,
-    PostService,
-    InteractionService,
-    FollowerService,
-    RelationshipService,
-    MessagingService,
-    NotificationService,
-    MediaUploadService {
+    private val appContext: Context? = null,
+    private val databaseId: String = "",
+) : BableBackendRepository {
+
+    override val backendProvider: BableBackendProvider = BableBackendProvider.FIREBASE_FIRESTORE
 
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -832,12 +834,18 @@ class FirestoreBableRepository(
         filterTag: String,
     ): FeedPost {
         val docRef = db.collection("posts").document()
+        val videoDurationLabel = if (type == PostType.VIDEO) {
+            (mediaItems.firstOrNull() as? MediaSource.ContentUri)?.durationLabel
+        } else {
+            null
+        }
         val payloadRaw: Map<String, Any?> = mapOf(
             "authorId" to uid,
             "type" to type.name,
             "mediaItems" to mediaItems.take(10).map { FirestoreMappers.mediaSourceToMap(it) },
             "caption" to caption.trim().take(2000),
             "textCardTitle" to textCardTitle?.trim()?.take(120)?.ifBlank { null },
+            "videoDurationLabel" to videoDurationLabel?.take(24),
             "locationOrVibe" to locationOrVibe?.trim()?.take(80)?.ifBlank { null },
             "likesCount" to 0,
             "commentsCount" to 0,
@@ -871,6 +879,7 @@ class FirestoreBableRepository(
             mediaItems = mediaItems,
             caption = caption.trim(),
             textCardTitle = textCardTitle?.ifBlank { null },
+            videoDurationLabel = videoDurationLabel,
             locationOrVibe = locationOrVibe?.ifBlank { null },
             timestampLabel = "Just now",
             likesCount = 0,
@@ -1513,6 +1522,193 @@ class FirestoreBableRepository(
     // ---- MediaUploadService ----
 
     override suspend fun prepareMedia(localUri: String): MediaSource {
-        return MediaSource.ContentUri(localUri)
+        val ctx = appContext ?: return MediaSource.ContentUri(localUri)
+        return BableMediaPersistence.preparePhotoForCloud(
+            context = ctx,
+            uriString = localUri,
+        )
+    }
+
+    suspend fun prepareCarouselPhoto(localUri: String): MediaSource {
+        val ctx = appContext ?: return MediaSource.ContentUri(localUri)
+        return BableMediaPersistence.preparePhotoForCloud(
+            context = ctx,
+            uriString = localUri,
+            maxDimension = 560,
+            maxPayloadBytes = 85_000,
+        )
+    }
+
+    suspend fun prepareVideoMedia(localUri: String): MediaSource {
+        val ctx = appContext ?: return MediaSource.ContentUri(localUri)
+        val prepared = BableMediaPersistence.prepareVideoForPlayback(ctx, localUri)
+        return MediaSource.ContentUri(
+            uriString = prepared.playableUri,
+            posterUri = prepared.posterDataUri,
+            durationLabel = prepared.durationLabel,
+        )
+    }
+
+    // ---- Shareable Deep-Link Lookup ----
+
+    suspend fun resolveUsernameToUserId(username: String): String? {
+        val normalized = UsernameValidator.normalize(username.removePrefix("@"))
+        if (normalized.isBlank()) return null
+
+        // 1. Check in-memory users first
+        _users.value.values.firstOrNull { it.username.equals(normalized, ignoreCase = true) }?.let {
+            return it.id
+        }
+
+        // 2. Look up canonical usernames/{normalized} document and fetch profile if found
+        val targetUid = runCatching {
+            val snap = db.collection("usernames").document(normalized).get().await()
+            snap.getString("uid")
+        }.getOrNull() ?: return null
+
+        runCatching {
+            val userDoc = db.collection("users").document(targetUid).get().await()
+            if (userDoc.exists()) {
+                _discoverUserDocs.update { existing ->
+                    (existing.filterNot { it.id == userDoc.id } + userDoc)
+                }
+            }
+        }
+        return targetUid
+    }
+
+    suspend fun ensurePostLoaded(postId: String): Boolean {
+        if (_posts.value.any { it.id == postId }) return true
+        val doc = runCatching {
+            db.collection("posts").document(postId).get().await()
+        }.getOrNull() ?: return false
+        if (!doc.exists()) return false
+        _publicPostDocs.update { existing ->
+            (existing.filterNot { it.id == doc.id } + doc)
+        }
+        val authorId = doc.getString("authorId")
+        if (!authorId.isNullOrBlank() && !_users.value.containsKey(authorId)) {
+            runCatching {
+                val authorDoc = db.collection("users").document(authorId).get().await()
+                if (authorDoc.exists()) {
+                    _discoverUserDocs.update { existing ->
+                        (existing.filterNot { it.id == authorDoc.id } + authorDoc)
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    // ---- Data Portability & Database Migration (BableBackendRepository) ----
+
+    override suspend fun exportMigrationSnapshot(): BableMigrationSnapshot {
+        val allUsers = _users.value.values.toList()
+        val allPosts = _posts.value.toList()
+        val allPulses = _pulses.value.toList()
+        val allConversations = _conversations.value.toList()
+        val allDrafts = _drafts.value.toList()
+        val allNotifications = _notifications.value.toList()
+
+        return BableMigrationSnapshot(
+            schemaVersion = BableMigrationSnapshot.CURRENT_SCHEMA_VERSION,
+            exportedAtIso = BableDataMigrationManager.currentUtcIso(),
+            sourceBackend = backendProvider.name,
+            sourceDatabaseId = databaseId,
+            ownerUserId = uid,
+            ownerEmail = userEmail,
+            users = allUsers,
+            posts = allPosts,
+            pulses = allPulses,
+            conversations = allConversations,
+            drafts = allDrafts,
+            notifications = allNotifications,
+            followingIds = _followingIds.value.toList(),
+            likedPostIds = _likedPostIds.value.toList(),
+            savedPostIds = _savedPostIds.value.toList(),
+        )
+    }
+
+    override suspend fun importMigrationSnapshot(snapshot: BableMigrationSnapshot): BableMigrationReport {
+        var importedPosts = 0
+        var importedDrafts = 0
+        var skipped = 0
+
+        // 1. Restore owner profile details (displayName, bio, being, customization) if present in snapshot
+        val ownerProfile = snapshot.users.firstOrNull { it.id == snapshot.ownerUserId }
+            ?: snapshot.users.firstOrNull { it.id == uid }
+        if (ownerProfile != null) {
+            runCatching {
+                updateCurrentUserProfile(ownerProfile.displayName, ownerProfile.bio)
+                updateCurrentUserBeing(ownerProfile.being)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w("BableMigration", "Owner profile restore partial skip: ${err.message}")
+            }
+        }
+
+        // 2. Import owner-authored posts (deduplicated against currently synced posts by type + caption)
+        val existingSignatures = _posts.value
+            .filter { it.authorId == uid }
+            .map { "${it.type.name}|${it.caption.trim()}" }
+            .toMutableSet()
+
+        val postsToImport = snapshot.posts.filter {
+            it.authorId == snapshot.ownerUserId || it.authorId == uid || snapshot.ownerUserId.isBlank()
+        }
+        for (post in postsToImport) {
+            val sig = "${post.type.name}|${post.caption.trim()}"
+            if (sig in existingSignatures) {
+                skipped++
+                continue
+            }
+            publishPost(
+                type = post.type,
+                mediaItems = post.mediaItems,
+                caption = post.caption,
+                textCardTitle = post.textCardTitle,
+                locationOrVibe = post.locationOrVibe,
+                privacy = post.privacy,
+                category = post.category,
+                filterTag = post.filterTag,
+            )
+            existingSignatures.add(sig)
+            importedPosts++
+        }
+
+        // 3. Import drafts (deduplicated)
+        val existingDraftSigs = _drafts.value
+            .map { "${it.type.name}|${it.caption.trim()}" }
+            .toMutableSet()
+        for (draft in snapshot.drafts) {
+            val sig = "${draft.type.name}|${draft.caption.trim()}"
+            if (sig in existingDraftSigs) {
+                skipped++
+                continue
+            }
+            saveDraft(
+                type = draft.type,
+                caption = draft.caption,
+                mediaItems = draft.mediaItems,
+                privacy = draft.privacy,
+                filterTag = draft.filterTag,
+            )
+            existingDraftSigs.add(sig)
+            importedDrafts++
+        }
+
+        return BableMigrationReport(
+            action = "IMPORT",
+            schemaVersion = snapshot.schemaVersion,
+            usersCount = if (ownerProfile != null) 1 else 0,
+            postsCount = importedPosts,
+            commentsCount = 0,
+            pulsesCount = 0,
+            conversationsCount = 0,
+            draftsCount = importedDrafts,
+            skippedCount = skipped,
+            details = "Migrated $importedPosts posts and $importedDrafts drafts into ${backendProvider.displayName}" +
+                if (skipped > 0) " ($skipped duplicates skipped)." else ".",
+        )
     }
 }

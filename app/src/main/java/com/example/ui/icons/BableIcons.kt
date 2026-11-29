@@ -73,53 +73,44 @@ fun BableDimensionalIcon(
     accentColor: Color? = null,
     luminousHint: Boolean = false,
     glowMultiplier: Float = 1f,
+    animated: Boolean = type in setOf(
+        BableIconType.HOME,
+        BableIconType.DISCOVER,
+        BableIconType.CREATE,
+        BableIconType.MESSAGES,
+        BableIconType.MY_BEING,
+        BableIconType.LIKE,
+        BableIconType.SAVE,
+        BableIconType.NOTIFICATIONS,
+        BableIconType.FOLLOW,
+    ),
     contentDescription: String? = null,
 ) {
     val tokens = BableThemeTokens.colors
     val glow = BableThemeTokens.glow
     val reducedMotion = rememberReducedMotion()
     val activeTint = accentColor ?: when (type) {
-        BableIconType.DISCOVER -> if (selected) tokens.primary else tokens.primary
+        BableIconType.DISCOVER -> tokens.primary
         BableIconType.LIKE -> tokens.accentRose
         else -> tokens.primary
     }
     val inactiveBase = if (tokens.isDark) Color(0xFF47445E) else Color(0xFFDAD5EC)
     val inactiveStroke = tokens.iconInactive
 
-    val primaryFill by animateColorAsState(
-        targetValue = if (selected) activeTint else inactiveBase,
-        label = "icon_fill_${type.name}",
-    )
-    val detailStroke by animateColorAsState(
-        targetValue = if (selected) activeTint else inactiveStroke,
-        label = "icon_stroke_${type.name}",
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (selected && !reducedMotion) 1.09f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = 0.58f,
-            stiffness = Spring.StiffnessMedium,
-        ),
-        label = "icon_scale_${type.name}",
-    )
-    val tiltDegrees by animateFloatAsState(
-        targetValue = if (selected && !reducedMotion) {
-            when (type) {
-                BableIconType.LIKE -> -5f
-                BableIconType.DISCOVER, BableIconType.SETTINGS -> 8f
-                BableIconType.CREATE -> 4f
-                BableIconType.SAVE -> -4f
-                else -> 0f
-            }
-        } else {
-            0f
-        },
-        animationSpec = spring(
-            dampingRatio = 0.60f,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "icon_tilt_${type.name}",
-    )
+    val targetFill = if (selected) activeTint else inactiveBase
+    val targetStroke = if (selected) activeTint else inactiveStroke
+    val targetScale = if (selected && !reducedMotion) 1.09f else 1.0f
+    val targetTilt = if (selected && !reducedMotion) {
+        when (type) {
+            BableIconType.LIKE -> -5f
+            BableIconType.DISCOVER, BableIconType.SETTINGS -> 8f
+            BableIconType.CREATE -> 4f
+            BableIconType.SAVE -> -4f
+            else -> 0f
+        }
+    } else {
+        0f
+    }
 
     // Contextual glow strength tailored to each icon's role
     val baseGlowTarget = when {
@@ -131,11 +122,49 @@ fun BableDimensionalIcon(
     }
     val targetGlowAlpha = glow.scaledAlpha(baseGlowTarget * glowMultiplier, maxAlpha = 0.48f)
 
-    val glowAlpha by animateFloatAsState(
-        targetValue = targetGlowAlpha,
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
-        label = "icon_glow_${type.name}",
-    )
+    val primaryFill: Color
+    val detailStroke: Color
+    val scale: Float
+    val tiltDegrees: Float
+    val glowAlpha: Float
+
+    if (animated && !reducedMotion) {
+        primaryFill = animateColorAsState(
+            targetValue = targetFill,
+            label = "icon_fill_${type.name}",
+        ).value
+        detailStroke = animateColorAsState(
+            targetValue = targetStroke,
+            label = "icon_stroke_${type.name}",
+        ).value
+        scale = animateFloatAsState(
+            targetValue = targetScale,
+            animationSpec = spring(
+                dampingRatio = 0.58f,
+                stiffness = Spring.StiffnessMedium,
+            ),
+            label = "icon_scale_${type.name}",
+        ).value
+        tiltDegrees = animateFloatAsState(
+            targetValue = targetTilt,
+            animationSpec = spring(
+                dampingRatio = 0.60f,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "icon_tilt_${type.name}",
+        ).value
+        glowAlpha = animateFloatAsState(
+            targetValue = targetGlowAlpha,
+            animationSpec = spring(stiffness = Spring.StiffnessLow),
+            label = "icon_glow_${type.name}",
+        ).value
+    } else {
+        primaryFill = targetFill
+        detailStroke = targetStroke
+        scale = targetScale
+        tiltDegrees = targetTilt
+        glowAlpha = targetGlowAlpha
+    }
 
     val contextualGlowTint = when {
         accentColor != null -> accentColor

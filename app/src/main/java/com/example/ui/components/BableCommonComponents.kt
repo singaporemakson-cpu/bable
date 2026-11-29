@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import com.example.data.media.BableMediaPersistence
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -179,10 +182,14 @@ fun BableMediaView(
             }
         }
         is MediaSource.ContentUri -> {
+            val dataBytes = remember(media.uriString) {
+                BableMediaPersistence.decodeDataImageUri(media.uriString)
+            }
+            val modelData: Any = dataBytes ?: media.uriString
             val request = remember(media.uriString, context) {
                 ImageRequest.Builder(context)
-                    .data(media.uriString)
-                    .crossfade(180)
+                    .data(modelData)
+                    .crossfade(160)
                     .build()
             }
             SubcomposeAsyncImage(
@@ -193,6 +200,20 @@ fun BableMediaView(
                 loading = {
                     val shimmerBrush = rememberBableShimmerBrush()
                     Box(modifier = Modifier.fillMaxSize().background(shimmerBrush))
+                },
+                error = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(tokens.surfaceSubtle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Media unavailable",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textTertiary,
+                        )
+                    }
                 },
                 modifier = modifier,
             )
@@ -483,6 +504,11 @@ fun shareTextViaAndroid(context: Context, title: String, text: String) {
     }
     val chooser = Intent.createChooser(sendIntent, title)
     context.startActivity(chooser)
+}
+
+fun copyTextToClipboard(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
 fun formatCompactCount(count: Int): String = when {

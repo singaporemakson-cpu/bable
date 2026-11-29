@@ -65,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.links.BableDeepLinks
 import com.example.data.model.BeingAccessory
 import com.example.data.model.BeingExpression
 import com.example.data.model.DigitalBeingConfig
@@ -89,6 +90,7 @@ import com.example.ui.components.ProfileDetailsSkeleton
 import com.example.ui.components.ProfileGridSkeleton
 import com.example.ui.components.RelationshipPill
 import com.example.ui.components.VerifiedBeingDot
+import com.example.ui.components.copyTextToClipboard
 import com.example.ui.components.formatCompactCount
 import com.example.ui.components.shareTextViaAndroid
 import com.example.ui.icons.BableDimensionalIcon
@@ -272,8 +274,22 @@ fun ProfileScreen(
                         }
                     }
 
+                    val profileUrl = BableDeepLinks.profileUrl(user.username)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (isCurrentUser) {
+                            BableIconCircleButton(
+                                icon = BableIconType.SHARE,
+                                contentDescription = "Share profile link",
+                                onClick = {
+                                    copyTextToClipboard(context, "Bable Profile Link", profileUrl)
+                                    shareTextViaAndroid(
+                                        context = context,
+                                        title = "Share Bable Profile",
+                                        text = "Sync with ${user.displayName} (@${user.username}) on Bable\n$profileUrl",
+                                    )
+                                },
+                                modifier = Modifier.testTag("share_own_profile_button"),
+                            )
                             BableIconCircleButton(
                                 icon = BableIconType.CREATE,
                                 contentDescription = "Create highlight",
@@ -291,12 +307,14 @@ fun ProfileScreen(
                                 icon = BableIconType.SHARE,
                                 contentDescription = "Share profile",
                                 onClick = {
+                                    copyTextToClipboard(context, "Bable Profile Link", profileUrl)
                                     shareTextViaAndroid(
                                         context = context,
                                         title = "Share Bable Being",
-                                        text = "Sync with ${user.displayName} (@${user.username}) on Bable — ${user.bio}",
+                                        text = "Sync with ${user.displayName} (@${user.username}) on Bable\n$profileUrl",
                                     )
                                 },
+                                modifier = Modifier.testTag("share_profile_button"),
                             )
                         }
                     }
@@ -1227,7 +1245,15 @@ fun PostDetailOverlay(
                     onDoubleTapLike = onDoubleTapLike,
                     onOpenComments = {},
                     onShare = {
-                        shareTextViaAndroid(context, "Share Bable Moment", "${author.displayName}: ${post.caption}")
+                        val postLink = BableDeepLinks.postUrl(post.id)
+                        copyTextToClipboard(context, "Bable Post Link", postLink)
+                        val snippet = post.caption.take(120)
+                        val body = if (snippet.isNotBlank()) {
+                            "${author.displayName} (@${author.username}): \"$snippet\"\n$postLink"
+                        } else {
+                            "View this moment on Bable: $postLink"
+                        }
+                        shareTextViaAndroid(context, "Share Bable Moment", body)
                     },
                     onToggleSave = onToggleSave,
                     onMoreOptions = {

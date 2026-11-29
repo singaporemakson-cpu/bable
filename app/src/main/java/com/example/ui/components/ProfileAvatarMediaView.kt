@@ -156,15 +156,21 @@ fun ProfileAvatarMediaView(
         ) {
             // Static fallback layer (cover frame, profile photo, or 3D Being underneath)
             if (!staticImageUri.isNullOrBlank()) {
-                val shimmerBrush = rememberBableShimmerBrush()
+                val avatarDataBytes = remember(staticImageUri) {
+                    com.example.data.media.BableMediaPersistence.decodeDataImageUri(staticImageUri)
+                }
+                val request = remember(staticImageUri, context) {
+                    ImageRequest.Builder(context)
+                        .data(avatarDataBytes ?: staticImageUri)
+                        .crossfade(160)
+                        .build()
+                }
                 SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(staticImageUri)
-                        .crossfade(220)
-                        .build(),
+                    model = request,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     loading = {
+                        val shimmerBrush = rememberBableShimmerBrush()
                         Box(modifier = Modifier.fillMaxSize().background(shimmerBrush))
                     },
                     error = {

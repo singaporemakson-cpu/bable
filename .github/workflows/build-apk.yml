@@ -38,47 +38,108 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
+      - name: Restore cached debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.locate.outputs.project_dir }}/debug.keystore
+          key: bable-debug-keystore-v1
+
       - name: Prepare debug keystore
+        id: keystore
         working-directory: ${{ steps.locate.outputs.project_dir }}
         env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 || vars.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          KEYSTORE_SOURCE=""
           if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-            echo "Restored debug.keystore from repo debug.keystore.base64."
+            tr -d ' \r\n\t' < debug.keystore.base64 | base64 -d > debug.keystore
+            KEYSTORE_SOURCE="repo debug.keystore.base64"
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
-            echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 -d > debug.keystore
+            KEYSTORE_SOURCE="GitHub secret/variable DEBUG_KEYSTORE_BASE64"
+          elif [ -f debug.keystore ]; then
+            KEYSTORE_SOURCE="cached GitHub Actions keystore"
           else
-            echo "::warning::debug.keystore.base64 is missing! Generating a temporary keystore will have a DIFFERENT SHA-1 and Google Sign-In will fail until its SHA-1 is added to Firebase Console or debug.keystore.base64 is present."
+            KEYSTORE_SOURCE="newly generated persistent GitHub Actions keystore"
             keytool -genkey -v -keystore debug.keystore -storepass android \
               -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
               -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
+          echo "Keystore source: $KEYSTORE_SOURCE"
+          KEYTOOL_OUT=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey)
+          SHA1=$(echo "$KEYTOOL_OUT" | awk '/SHA1:/ {print $2; exit}')
+          SHA256=$(echo "$KEYTOOL_OUT" | awk '/SHA256:/ {print $2; exit}')
+          echo "APK Signing SHA-1: $SHA1"
+          echo "APK Signing SHA-256: $SHA256"
+          echo "source=$KEYSTORE_SOURCE" >> "$GITHUB_OUTPUT"
+          echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
 
       - name: Prepare Firebase google-services.json
         working-directory: ${{ steps.locate.outputs.project_dir }}
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON || vars.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -f google-services.json ]; then
-            cp google-services.json app/google-services.json
-            echo "Copied root google-services.json to app/google-services.json."
-          fi
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              if echo "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
-                printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              else
-                printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
-              fi
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON."
-            else
-              echo "::error::app/google-services.json is missing from GitHub. Copy app/google-services.json from AI Studio into GitHub Repo Settings > Secrets and variables > Actions > New repository secret named GOOGLE_SERVICES_JSON (or upload it to app/google-services.json in your repo)."
-              exit 1
-            fi
-          fi
+          python3 - <<'PY'
+          import base64, json, os, shutil, sys
+
+          dest = "app/google-services.json"
+          if not os.path.isfile(dest) and os.path.isfile("google-services.json"):
+              shutil.copyfile("google-services.json", dest)
+              print("Copied root google-services.json to app/google-services.json.")
+
+          if not os.path.isfile(dest):
+              raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
+              if not raw.strip():
+                  print(
+                      "::error::app/google-services.json is missing. Keep it out of public repos by adding a GitHub Actions secret named GOOGLE_SERVICES_JSON (Repo Settings -> Secrets and variables -> Actions -> New repository secret) containing either the raw JSON or base64 of app/google-services.json.",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+
+              cleaned = raw.lstrip("\ufeff").strip()
+              content = None
+              try:
+                  json.loads(cleaned)
+                  content = cleaned
+                  print("Restored app/google-services.json from raw GOOGLE_SERVICES_JSON secret/variable.")
+              except json.JSONDecodeError:
+                  try:
+                      decoded = base64.b64decode("".join(cleaned.split())).decode("utf-8").lstrip("\ufeff").strip()
+                      json.loads(decoded)
+                      content = decoded
+                      print("Restored app/google-services.json from base64 GOOGLE_SERVICES_JSON secret/variable.")
+                  except Exception as exc:
+                      print(
+                          f"::error::GOOGLE_SERVICES_JSON is not valid JSON or base64-encoded JSON ({exc}). Paste the full contents of app/google-services.json into the GOOGLE_SERVICES_JSON GitHub Actions secret.",
+                          file=sys.stderr,
+                      )
+                      sys.exit(1)
+
+              os.makedirs("app", exist_ok=True)
+              with open(dest, "w", encoding="utf-8") as fh:
+                  fh.write(content + "\n")
+
+          with open(dest, "r", encoding="utf-8") as fh:
+              parsed = json.load(fh)
+
+          if "project_info" not in parsed or not parsed.get("client"):
+              print(
+                  "::error::app/google-services.json is missing required Firebase fields (project_info / client).",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          pkg_names = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in parsed.get("client", [])
+          ]
+          if "com.aistudio.bable.xqvrkm" not in pkg_names:
+              print(
+                  f"::warning::app/google-services.json packages {pkg_names} do not include com.aistudio.bable.xqvrkm.",
+              )
+          print("Validated app/google-services.json successfully.")
+          PY
 
       - name: Build Debug APK
         working-directory: ${{ steps.locate.outputs.project_dir }}
@@ -90,3 +151,20 @@ jobs:
           name: Bable-debug-apk
           path: ${{ steps.locate.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish Build & Signing Summary
+        if: always()
+        run: |
+          {
+            echo "## Bable Debug APK Build"
+            echo ""
+            echo "- **Keystore source:** \`${{ steps.keystore.outputs.source }}\`"
+            echo "- **APK SHA-1:** \`${{ steps.keystore.outputs.sha1 }}\`"
+            echo "- **APK SHA-256:** \`${{ steps.keystore.outputs.sha256 }}\`"
+            echo ""
+            echo "### Google Sign-In Checklist"
+            echo "If Google Sign-In shows a SHA-1 mismatch error on your phone, register the **APK SHA-1** above in Firebase Console:"
+            echo "1. Open Firebase Console -> **Project settings** -> **Your apps** -> **com.aistudio.bable.xqvrkm**."
+            echo "2. Click **Add fingerprint** and paste \`${{ steps.keystore.outputs.sha1 }}\`."
+            echo "3. Re-download \`google-services.json\` if needed and update your \`GOOGLE_SERVICES_JSON\` GitHub Actions secret."
+          } >> "$GITHUB_STEP_SUMMARY"

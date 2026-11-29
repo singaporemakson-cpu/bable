@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.links.BableDeepLinkTarget
 import com.example.data.network.ProgressiveState
 import com.example.ui.components.BableBottomNavigationBar
 import com.example.ui.components.BableBrandMark
@@ -84,6 +85,8 @@ private sealed interface BableDestination {
 @Composable
 fun BableApp(
     viewModel: BableViewModel,
+    pendingDeepLink: BableDeepLinkTarget? = null,
+    onConsumeDeepLink: () -> Unit = {},
     onSignOut: () -> Unit = {},
 ) {
     val tokens = BableThemeTokens.colors
@@ -103,6 +106,8 @@ fun BableApp(
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val connectivityState by viewModel.connectivityState.collectAsStateWithLifecycle()
     val devNetworkProfile by viewModel.devNetworkProfile.collectAsStateWithLifecycle()
+    val isMigrationBusy by viewModel.isMigrationBusy.collectAsStateWithLifecycle()
+    val lastMigrationReport by viewModel.lastMigrationReport.collectAsStateWithLifecycle()
 
     val feedStage by viewModel.feedStage.collectAsStateWithLifecycle()
     val discoverStage by viewModel.discoverStage.collectAsStateWithLifecycle()
@@ -135,6 +140,27 @@ fun BableApp(
             BableTab.DISCOVER -> viewModel.loadDiscoverProgressively()
             BableTab.MESSAGES -> viewModel.loadMessagesProgressively()
             else -> Unit
+        }
+    }
+
+    // Route incoming shareable links (https://bable.app/@username or https://bable.app/p/{postId})
+    LaunchedEffect(pendingDeepLink, currentUserId) {
+        val target = pendingDeepLink ?: return@LaunchedEffect
+        onConsumeDeepLink()
+        viewModel.resolveDeepLink(target) { resolvedUserId, resolvedPostId ->
+            when {
+                resolvedUserId != null -> {
+                    if (resolvedUserId == currentUserId) {
+                        overlayStack.clear()
+                        selectedTab = BableTab.MY_BEING
+                    } else {
+                        overlayStack.add(BableDestination.UserProfile(resolvedUserId))
+                    }
+                }
+                resolvedPostId != null -> {
+                    overlayStack.add(BableDestination.PostDetail(resolvedPostId))
+                }
+            }
         }
     }
 
@@ -491,6 +517,9 @@ fun BableApp(
                         currentUser = users[currentUserId],
                         preferences = appPreferences,
                         devNetworkProfile = devNetworkProfile,
+                        activeBackend = viewModel.activeBackendProvider,
+                        isMigrationBusy = isMigrationBusy,
+                        lastMigrationReport = lastMigrationReport,
                         onBack = { popOverlay() },
                         onSelectTheme = viewModel::setThemeMode,
                         onSelectGlowIntensity = viewModel::setGlowIntensity,
@@ -498,6 +527,8 @@ fun BableApp(
                         onTogglePushAlerts = viewModel::setPushAlertsEnabled,
                         onSelectDevProfile = viewModel::setDevNetworkProfile,
                         onClearDevCaches = viewModel::clearLoadingCaches,
+                        onExportMigrationSnapshot = viewModel::exportMigrationSnapshotJson,
+                        onImportMigrationSnapshot = viewModel::importMigrationSnapshotJson,
                         onSignOut = {
                             popOverlay()
                             onSignOut()

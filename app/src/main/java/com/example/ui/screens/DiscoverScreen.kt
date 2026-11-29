@@ -487,7 +487,11 @@ private fun DiscoverPostTile(
     modifier: Modifier = Modifier,
 ) {
     val tokens = BableThemeTokens.colors
-    val media = post.mediaItems.firstOrNull()
+    val media = post.mediaItems.firstOrNull() ?: com.example.data.model.MediaSource.AmbientCanvas(
+        startColorHex = 0xFFEDE7FFL,
+        endColorHex = 0xFFD9C9FFL,
+        accentText = post.caption.ifBlank { "Moment" }.take(80),
+    )
     Box(
         modifier = modifier
             .bableInteractiveLight(
@@ -501,15 +505,13 @@ private fun DiscoverPostTile(
             .bableLuminousEdge(cornerRadius = BableRadii.lg)
             .clickable(onClick = onClick),
     ) {
-        if (media != null) {
-            BableMediaView(
-                media = media,
-                textTitle = post.textCardTitle,
-                contentDescription = post.caption,
-                filterTag = post.filterTag,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        BableMediaView(
+            media = media,
+            textTitle = post.textCardTitle,
+            contentDescription = post.caption,
+            filterTag = post.filterTag,
+            modifier = Modifier.fillMaxSize(),
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()

@@ -1,5 +1,6 @@
 package com.example.data.firebase
 
+import com.example.data.media.BableMediaPersistence
 import com.example.data.model.BeingAccessory
 import com.example.data.model.BeingExpression
 import com.example.data.model.ChatMessage
@@ -93,29 +94,61 @@ internal object FirestoreMappers {
 
     fun mediaSourceToMap(source: MediaSource): Map<String, Any> {
         val raw: Map<String, Any?> = when (source) {
-            is MediaSource.ContentUri -> mapOf(
-                "kind" to "URI",
-                "uri" to source.uriString.take(480),
-            )
+            is MediaSource.ContentUri -> {
+                val uriCap = if (BableMediaPersistence.isDataImageUri(source.uriString)) 240_000 else 1024
+                val posterCap = if (BableMediaPersistence.isDataImageUri(source.posterUri)) 160_000 else 1024
+                mapOf(
+                    "kind" to "URI",
+                    "uri" to source.uriString.take(uriCap),
+                    "posterUri" to source.posterUri?.take(posterCap)?.ifBlank { null },
+                    "durationLabel" to source.durationLabel?.take(24)?.ifBlank { null },
+                )
+            }
             is MediaSource.AmbientCanvas -> mapOf(
                 "kind" to "AMBIENT",
                 "startColorHex" to source.startColorHex,
                 "endColorHex" to source.endColorHex,
                 "accentText" to source.accentText.take(120),
             )
-            is MediaSource.Drawable -> mapOf(
-                "kind" to "AMBIENT",
-                "startColorHex" to 0xFF9C86FAL,
-                "endColorHex" to 0xFFD9CFFFL,
-                "accentText" to "",
-            )
+            is MediaSource.Drawable -> {
+                val bundledKey = BableMediaPersistence.drawableResToBundledKey(source.resId)
+                if (bundledKey != null) {
+                    mapOf(
+                        "kind" to "BUNDLED",
+                        "drawableKey" to bundledKey,
+                    )
+                } else {
+                    mapOf(
+                        "kind" to "AMBIENT",
+                        "startColorHex" to 0xFF9C86FAL,
+                        "endColorHex" to 0xFFD9CFFFL,
+                        "accentText" to "",
+                    )
+                }
+            }
         }
         return raw.filterValues { it != null }.mapValues { it.value!! }
     }
 
     fun mapToMediaSource(data: Map<String, Any?>): MediaSource {
         return when (data.str("kind")) {
-            "URI" -> MediaSource.ContentUri(data.str("uri"))
+            "URI" -> MediaSource.ContentUri(
+                uriString = data.str("uri"),
+                posterUri = data.optStr("posterUri"),
+                durationLabel = data.optStr("durationLabel"),
+            )
+            "BUNDLED" -> {
+                val res = BableMediaPersistence.bundledKeyToDrawableRes(data.optStr("drawableKey"))
+                if (res != null) {
+                    MediaSource.Drawable(res)
+                } else {
+                    MediaSource.AmbientCanvas(
+                        startColorHex = 0xFF9C86FAL,
+                        endColorHex = 0xFFD9CFFFL,
+                        accentText = "",
+                    )
+                }
+            }
             else -> MediaSource.AmbientCanvas(
                 startColorHex = data.long("startColorHex", 0xFF9C86FAL),
                 endColorHex = data.long("endColorHex", 0xFFD9CFFFL),
@@ -303,14 +336,17 @@ internal object FirestoreMappers {
         if (!doc.exists()) return null
         val data = doc.getData(ESTIMATE) ?: return null
         val createdTs = doc.getTimestamp("createdAt", ESTIMATE)
+        val mediaItems = data.mapList("mediaItems").map { mapToMediaSource(it) }
+        val inferredDuration = data.optStr("videoDurationLabel")
+            ?: (mediaItems.firstOrNull() as? MediaSource.ContentUri)?.durationLabel
         val post = FeedPost(
             id = doc.id,
             authorId = data.str("authorId"),
             type = safeEnum(data.optStr("type"), PostType.PHOTO),
-            mediaItems = data.mapList("mediaItems").map { mapToMediaSource(it) },
+            mediaItems = mediaItems,
             caption = data.str("caption"),
             textCardTitle = data.optStr("textCardTitle"),
-            videoDurationLabel = data.optStr("videoDurationLabel"),
+            videoDurationLabel = inferredDuration,
             locationOrVibe = data.optStr("locationOrVibe"),
             timestampLabel = formatRelativeTime(createdTs),
             likesCount = data.int("likesCount", 0),

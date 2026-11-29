@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,12 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,10 +31,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.firebase.AuthSessionState
 import com.example.data.firebase.GoogleAuthManager
 import com.example.data.firebase.ProfileBootstrapState
+import com.example.data.links.BableDeepLinkTarget
+import com.example.data.links.BableDeepLinks
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.ui.BableApp
 import com.example.ui.components.BableBrandMark
+import com.example.ui.components.BableConnectingScreen
 import com.example.ui.components.BableLaunchSplashOverlay
 import com.example.ui.components.BablePillButton
 import com.example.ui.screens.BableAuthScreen
@@ -46,17 +46,23 @@ import com.example.ui.theme.BableTheme
 import com.example.ui.theme.BableThemeTokens
 import com.example.ui.theme.bableCosmicBackdrop
 import com.example.viewmodel.BableViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val pendingDeepLinkFlow = MutableStateFlow<BableDeepLinkTarget?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingDeepLinkFlow.value = BableDeepLinks.parse(intent?.data)
+
         setContent {
             val context = LocalContext.current
             val prefsRepo = remember(context) { ThemePreferencesRepository(context.applicationContext) }
             val prefs by prefsRepo.preferences.collectAsState(initial = AppPreferences())
             val authSession by remember { GoogleAuthManager.authStateFlow() }
                 .collectAsStateWithLifecycle(initialValue = AuthSessionState.Loading)
+            val pendingDeepLink by pendingDeepLinkFlow.collectAsStateWithLifecycle()
 
             var showLaunchAnimation by rememberSaveable { mutableStateOf(true) }
 
@@ -67,7 +73,10 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     when (val session = authSession) {
                         AuthSessionState.Loading -> {
-                            BableCosmicLoadingScreen(statusLabel = "Connecting to Bable…")
+                            BableConnectingScreen(
+                                title = "Connecting to Bable",
+                                subtitle = "Verifying session",
+                            )
                         }
 
                         AuthSessionState.SignedOut -> {
@@ -94,7 +103,10 @@ class MainActivity : ComponentActivity() {
 
                                 when (val state = bootstrapState) {
                                     ProfileBootstrapState.Loading -> {
-                                        BableCosmicLoadingScreen(statusLabel = "Syncing your Digital Being…")
+                                        BableConnectingScreen(
+                                            title = "Connecting to Bable",
+                                            subtitle = "Syncing your Digital Being",
+                                        )
                                     }
 
                                     ProfileBootstrapState.NeedsOnboarding -> {
@@ -117,6 +129,8 @@ class MainActivity : ComponentActivity() {
                                     is ProfileBootstrapState.Ready -> {
                                         BableApp(
                                             viewModel = bableViewModel,
+                                            pendingDeepLink = pendingDeepLink,
+                                            onConsumeDeepLink = { pendingDeepLinkFlow.value = null },
                                             onSignOut = { bableViewModel.signOut(context) },
                                         )
                                     }
@@ -135,34 +149,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-}
 
-@Composable
-private fun BableCosmicLoadingScreen(statusLabel: String) {
-    val tokens = BableThemeTokens.colors
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(tokens.background)
-            .bableCosmicBackdrop(alphaScale = 1.15f),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            BableBrandMark(showTagline = true)
-            Spacer(Modifier.height(4.dp))
-            CircularProgressIndicator(
-                modifier = Modifier.size(28.dp),
-                strokeWidth = 2.6.dp,
-                color = tokens.primary,
-            )
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.textSecondary,
-            )
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        BableDeepLinks.parse(intent.data)?.let { target ->
+            pendingDeepLinkFlow.value = target
         }
     }
 }
