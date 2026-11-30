@@ -2,11 +2,12 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,18 +51,20 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Cute, iOS-smooth 120fps app-opening splash animation featuring Bable's pearlescent Digital Being:
- * - Elastic squash-and-stretch entrance pop
- * - Soft expanding cosmic aura ring + 5 twinkling pastel sparkles
+ * Fluid 120fps app-opening splash animation featuring Bable's pearlescent Digital Being:
+ * - Elastic entrance pop + expanding cosmic aura ring + twinkling sparkles
  * - Playful mid-launch wink -> starry-eyed smile
- * - Silky kinetic "Bable" + "Sync your life" reveal
- * - Seamless GPU scale-and-fade curtain lift straight into Auth or Home
+ * - Continuous gentle living breath if auth/feed is still syncing (zero end-freeze!)
+ * - Soft GPU cross-dissolve + subtle lift straight into the already-rendered content
  */
 @Composable
 fun BableLaunchSplashOverlay(
+    isContentReady: Boolean = true,
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -67,17 +72,21 @@ fun BableLaunchSplashOverlay(
     val glow = BableThemeTokens.glow
     val reducedMotion = LocalReducedMotion.current
     val brandBrush = rememberLuminousTextBrush(accent = tokens.primary)
+    val latestContentReady by rememberUpdatedState(isContentReady)
 
-    // Pure Animatable state read inside graphicsLayer / drawWithCache -> silky 120fps, minimal recompositions
-    val beingScaleX = remember { Animatable(if (reducedMotion) 1f else 0.35f) }
-    val beingScaleY = remember { Animatable(if (reducedMotion) 1f else 0.35f) }
-    val beingOffsetY = remember { Animatable(if (reducedMotion) 0f else 56f) }
+    // Pure Animatable state read inside graphicsLayer / drawWithCache -> silky 120fps, zero frame pauses
+    val beingScaleX = remember { Animatable(if (reducedMotion) 1f else 0.42f) }
+    val beingScaleY = remember { Animatable(if (reducedMotion) 1f else 0.42f) }
+    val beingOffsetY = remember { Animatable(if (reducedMotion) 0f else 44f) }
     val beingAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
+
+    // Continuous subtle breath so the mascot & aura stay gracefully alive until fade-out completes
+    val breathPhase = remember { Animatable(0f) }
 
     val ringProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
     val sparkleProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
     val titleAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    val titleOffsetY = remember { Animatable(if (reducedMotion) 0f else 26f) }
+    val titleOffsetY = remember { Animatable(if (reducedMotion) 0f else 22f) }
     val taglineAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
 
     val curtainAlpha = remember { Animatable(1f) }
@@ -99,81 +108,106 @@ fun BableLaunchSplashOverlay(
 
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) {
-            delay(420)
-            curtainAlpha.animateTo(0f, tween(180))
+            delay(260)
+            if (!latestContentReady) {
+                withTimeoutOrNull(900L) {
+                    snapshotFlow { latestContentReady }.first { it }
+                }
+            }
+            curtainAlpha.animateTo(0f, tween(220, easing = LinearOutSlowInEasing))
             onFinished()
             return@LaunchedEffect
         }
 
-        // Phase 1: Adorable elastic squash-and-stretch pop-in
-        launch { beingAlpha.animateTo(1f, tween(180, easing = LinearOutSlowInEasing)) }
+        // Start a continuous, ultra-soft living breath loop so there is NEVER a frozen frame
+        val breathJob = launch {
+            delay(360)
+            breathPhase.animateTo(
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            )
+        }
+
+        // Phase 1: Elastic squash-and-stretch entrance pop
+        launch { beingAlpha.animateTo(1f, tween(170, easing = LinearOutSlowInEasing)) }
         launch {
             beingOffsetY.animateTo(
-                targetValue = -6f,
-                animationSpec = spring(dampingRatio = 0.56f, stiffness = 340f),
+                targetValue = -5f,
+                animationSpec = spring(dampingRatio = 0.60f, stiffness = 360f),
             )
             beingOffsetY.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 280f),
             )
         }
         launch {
-            // Brief cute vertical stretch on jump, then settle with soft bounce
-            beingScaleX.animateTo(0.90f, tween(110, easing = FastOutSlowInEasing))
+            beingScaleX.animateTo(0.91f, tween(100, easing = FastOutSlowInEasing))
             beingScaleX.animateTo(
                 targetValue = 1.0f,
-                animationSpec = spring(dampingRatio = 0.48f, stiffness = 360f),
+                animationSpec = spring(dampingRatio = 0.54f, stiffness = 380f),
             )
         }
         launch {
-            beingScaleY.animateTo(1.12f, tween(110, easing = FastOutSlowInEasing))
+            beingScaleY.animateTo(1.10f, tween(100, easing = FastOutSlowInEasing))
             beingScaleY.animateTo(
                 targetValue = 1.0f,
-                animationSpec = spring(dampingRatio = 0.48f, stiffness = 360f),
+                animationSpec = spring(dampingRatio = 0.54f, stiffness = 380f),
             )
         }
 
-        // Expanding luminous pastel cosmic halo + cute twinkling sparkles
+        // Expanding pastel cosmic aura + twinkling 4-point sparkles
         launch {
-            delay(80)
-            ringProgress.animateTo(1f, tween(680, easing = FastOutSlowInEasing))
+            delay(60)
+            ringProgress.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
         }
         launch {
-            delay(180)
-            sparkleProgress.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 280f))
+            delay(150)
+            sparkleProgress.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 290f))
         }
 
-        // Phase 2: Playful cute wink -> starry-eyed sparkle
+        // Phase 2: Playful wink -> starry-eyed smile
         launch {
-            delay(360)
+            delay(300)
             expression = BeingExpression.WINK
-            // Tiny happy hop on wink
-            beingScaleX.animateTo(1.06f, tween(90))
-            beingScaleX.animateTo(1.0f, spring(dampingRatio = 0.6f, stiffness = 420f))
-            delay(260)
+            beingScaleX.animateTo(1.05f, tween(85, easing = FastOutSlowInEasing))
+            beingScaleX.animateTo(1.0f, spring(dampingRatio = 0.66f, stiffness = 420f))
+            delay(210)
             expression = BeingExpression.STARRY
         }
 
-        // Phase 3: Silky kinetic Bable wordmark & tagline glide-in
+        // Phase 3: Kinetic "Bable" wordmark & tagline reveal
         launch {
-            delay(260)
-            launch { titleAlpha.animateTo(1f, tween(280, easing = LinearOutSlowInEasing)) }
+            delay(200)
+            launch { titleAlpha.animateTo(1f, tween(250, easing = LinearOutSlowInEasing)) }
             launch {
                 titleOffsetY.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
                 )
             }
-            delay(160)
-            taglineAlpha.animateTo(1f, tween(280, easing = LinearOutSlowInEasing))
+            delay(130)
+            taglineAlpha.animateTo(1f, tween(240, easing = LinearOutSlowInEasing))
         }
 
-        // Phase 4: Seamless iOS-style curtain scale-lift reveal
-        delay(1180)
-        launch {
-            curtainScale.animateTo(1.055f, tween(280, easing = FastOutSlowInEasing))
+        // Wait just enough for the entrance choreography to land, then hold gently (breathing)
+        // ONLY if the underlying screen is still finishing auth/bootstrap (capped safely at 1.8s extra)
+        delay(740)
+        if (!latestContentReady) {
+            withTimeoutOrNull(1800L) {
+                snapshotFlow { latestContentReady }.first { it }
+            }
         }
-        curtainAlpha.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+
+        // Phase 4: Seamless GPU cross-dissolve directly into the rendered content (no pause, no snap)
+        val scaleLiftJob = launch {
+            curtainScale.animateTo(1.035f, tween(340, easing = LinearOutSlowInEasing))
+        }
+        curtainAlpha.animateTo(0f, tween(340, easing = LinearOutSlowInEasing))
+        scaleLiftJob.join()
+        breathJob.cancel()
         onFinished()
     }
 
@@ -198,7 +232,6 @@ fun BableLaunchSplashOverlay(
                 modifier = Modifier.size(188.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                // Soft expanding pastel cosmic aura ring (cached colors, pure draw-phase animation)
                 val primaryRing = tokens.primary
                 val roseSparkle = tokens.accentRose
                 val skySparkle = tokens.accentSky
@@ -231,12 +264,14 @@ fun BableLaunchSplashOverlay(
                             onDrawBehind {
                                 val rp = ringProgress.value
                                 val sp = sparkleProgress.value
-                                // Breathing background aura
+                                val breath = breathPhase.value
+                                // Soft living background aura (subtly pulses while waiting/fading)
+                                val auraBreathFactor = 1f + breath * 0.055f
                                 drawCircle(
                                     brush = radialAura,
-                                    radius = maxRadius * (0.45f + 0.55f * rp),
+                                    radius = maxRadius * (0.45f + 0.55f * rp) * auraBreathFactor,
                                     center = Offset(cx, cy),
-                                    alpha = (0.35f + 0.65f * rp).coerceIn(0f, 1f),
+                                    alpha = ((0.35f + 0.65f * rp) * (0.90f + 0.10f * breath)).coerceIn(0f, 1f),
                                 )
                                 // Delicate expanding ripple ring
                                 if (rp > 0.02f && rp < 0.99f) {
@@ -247,14 +282,17 @@ fun BableLaunchSplashOverlay(
                                         style = Stroke(width = 2.dp.toPx()),
                                     )
                                 }
-                                // 5 cute 4-point twinkling sparkles orbiting outward
+                                // 5 cute 4-point twinkling sparkles gently drifting while alive
                                 if (sp > 0.02f) {
                                     sparkleSpecs.forEachIndexed { idx, (angleDeg, distFactor, color) ->
-                                        val rad = (angleDeg + (1f - sp) * 18.0) * PI / 180.0
+                                        val driftDeg = if (idx % 2 == 0) breath * 4.5 else -breath * 3.5
+                                        val rad = (angleDeg + (1f - sp) * 18.0 + driftDeg) * PI / 180.0
                                         val dist = maxRadius * distFactor * (0.45f + 0.55f * sp)
                                         val sx = cx + (cos(rad) * dist).toFloat()
                                         val sy = cy + (sin(rad) * dist).toFloat()
-                                        val starSize = (if (idx % 2 == 0) 8.5.dp.toPx() else 6.dp.toPx()) * sp.coerceIn(0f, 1.1f)
+                                        val twinkle = if (idx % 2 == 0) 0.90f + 0.16f * breath else 1.04f - 0.14f * breath
+                                        val starSize = (if (idx % 2 == 0) 8.5.dp.toPx() else 6.dp.toPx()) *
+                                            sp.coerceIn(0f, 1.1f) * twinkle
                                         val inner = starSize * 0.28f
                                         sparklePath.reset()
                                         sparklePath.moveTo(sx, sy - starSize)
@@ -276,13 +314,15 @@ fun BableLaunchSplashOverlay(
                         },
                 )
 
-                // Cute 3D Pearlescent Digital Being with elastic GPU squash-and-stretch
+                // Cute 3D Pearlescent Digital Being with elastic entrance + continuous gentle float
                 Box(
                     modifier = Modifier.graphicsLayer {
+                        val breath = breathPhase.value
+                        val breathScale = 1f + breath * 0.018f
                         alpha = beingAlpha.value
-                        scaleX = beingScaleX.value
-                        scaleY = beingScaleY.value
-                        translationY = beingOffsetY.value * density
+                        scaleX = beingScaleX.value * breathScale
+                        scaleY = beingScaleY.value * breathScale
+                        translationY = (beingOffsetY.value - breath * 3.5f) * density
                     },
                 ) {
                     DigitalBeingAvatar(
@@ -317,7 +357,7 @@ fun BableLaunchSplashOverlay(
 
             Spacer(Modifier.height(4.dp))
 
-            // Soft "Sync your life" tagline with cute luminous sync dot
+            // Soft "Sync your life" tagline with luminous sync dot
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

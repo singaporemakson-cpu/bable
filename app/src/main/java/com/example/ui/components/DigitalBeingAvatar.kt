@@ -82,23 +82,27 @@ fun DigitalBeingAvatar(
     val tokens = BableThemeTokens.colors
     val glow = BableThemeTokens.glow
     val reducedMotion = LocalReducedMotion.current
+
+    // Allocate bounce coroutine & spring state ONLY when interactiveBounce is requested (zero overhead in feed lists)
     var bounceTrigger by remember { mutableStateOf(false) }
-
-    LaunchedEffect(bounceTrigger) {
-        if (bounceTrigger) {
-            delay(160)
-            bounceTrigger = false
+    val bounceScaleState = if (interactiveBounce) {
+        LaunchedEffect(bounceTrigger) {
+            if (bounceTrigger) {
+                delay(160)
+                bounceTrigger = false
+            }
         }
+        animateFloatAsState(
+            targetValue = if (bounceTrigger && !reducedMotion) 1.10f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+            label = "being_bounce",
+        )
+    } else {
+        null
     }
-
-    val bounceScaleState = animateFloatAsState(
-        targetValue = if (bounceTrigger && !reducedMotion) 1.10f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
-        label = "being_bounce",
-    )
 
     val floatOffsetState = if (animateFloat && !reducedMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "being_idle")
@@ -148,22 +152,35 @@ fun DigitalBeingAvatar(
             )
             .then(
                 if (ringState == PulseRingState.UNSEEN) {
-                    Modifier.bableAmbientAura(
-                        active = true,
-                        color = tokens.primary,
-                        spread = 8.dp,
-                        alphaMultiplier = 0.58f,
-                    )
+                    val unseenAlpha = glow.scaledAlpha(glow.selectedAlpha * 0.58f, maxAlpha = 0.28f)
+                    Modifier.drawWithCache {
+                        val radius = this.size.minDimension * 0.56f + 8.dp.toPx()
+                        val center = Offset(this.size.width * 0.5f, this.size.height * 0.5f)
+                        val brush = Brush.radialGradient(
+                            colors = listOf(tokens.primary.copy(alpha = unseenAlpha), Color.Transparent),
+                            center = center,
+                            radius = radius.coerceAtLeast(1f),
+                        )
+                        onDrawBehind {
+                            drawCircle(brush = brush, radius = radius, center = center)
+                        }
+                    }
                 } else {
                     Modifier
                 },
             )
             .size(outerSize)
-            .graphicsLayer {
-                val s = bounceScaleState.value
-                scaleX = s
-                scaleY = s
-            }
+            .then(
+                if (bounceScaleState != null) {
+                    Modifier.graphicsLayer {
+                        val s = bounceScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .then(
                 if (contentDescription != null) {
                     Modifier.semantics { this.contentDescription = contentDescription }
@@ -487,16 +504,23 @@ fun DigitalBeingAvatar(
         }
 
         if (showOnlineDot) {
+            val onlineAlpha = glow.scaledAlpha(glow.selectedAlpha * 0.85f, maxAlpha = 0.36f)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .offset(x = (-1).dp, y = (-1).dp)
-                    .bableAmbientAura(
-                        active = true,
-                        color = glow.onlineGlow,
-                        spread = 5.dp,
-                        alphaMultiplier = 0.85f,
-                    )
+                    .drawWithCache {
+                        val radius = this.size.minDimension * 0.56f + 5.dp.toPx()
+                        val center = Offset(this.size.width * 0.5f, this.size.height * 0.5f)
+                        val brush = Brush.radialGradient(
+                            colors = listOf(glow.onlineGlow.copy(alpha = onlineAlpha), Color.Transparent),
+                            center = center,
+                            radius = radius.coerceAtLeast(1f),
+                        )
+                        onDrawBehind {
+                            drawCircle(brush = brush, radius = radius, center = center)
+                        }
+                    }
                     .size((size * 0.24f).coerceIn(11.dp, 16.dp))
                     .clip(CircleShape)
                     .background(tokens.surface)
@@ -507,16 +531,23 @@ fun DigitalBeingAvatar(
         }
 
         if (showAddBadge) {
+            val addAlpha = glow.scaledAlpha(glow.selectedAlpha * 0.70f, maxAlpha = 0.32f)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .offset(x = 1.dp, y = 1.dp)
-                    .bableAmbientAura(
-                        active = true,
-                        color = glow.createGlow,
-                        spread = 6.dp,
-                        alphaMultiplier = 0.7f,
-                    )
+                    .drawWithCache {
+                        val radius = this.size.minDimension * 0.56f + 6.dp.toPx()
+                        val center = Offset(this.size.width * 0.5f, this.size.height * 0.5f)
+                        val brush = Brush.radialGradient(
+                            colors = listOf(glow.createGlow.copy(alpha = addAlpha), Color.Transparent),
+                            center = center,
+                            radius = radius.coerceAtLeast(1f),
+                        )
+                        onDrawBehind {
+                            drawCircle(brush = brush, radius = radius, center = center)
+                        }
+                    }
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(tokens.primary)

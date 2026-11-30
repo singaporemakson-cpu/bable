@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,8 +44,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.data.model.MediaSource
 import com.example.data.model.RelationshipInfo
 import com.example.ui.icons.BableDimensionalIcon
@@ -168,7 +170,11 @@ fun BableMediaView(
             val request = remember(media.resId, context) {
                 ImageRequest.Builder(context)
                     .data(media.resId)
-                    .crossfade(140)
+                    .memoryCacheKey("drawable_${media.resId}")
+                    .size(960, 720)
+                    .precision(Precision.INEXACT)
+                    .allowHardware(true)
+                    .crossfade(false)
                     .build()
             }
             Box(modifier = modifier.background(tokens.surfaceSubtle)) {
@@ -182,41 +188,48 @@ fun BableMediaView(
             }
         }
         is MediaSource.ContentUri -> {
-            val dataBytes = remember(media.uriString) {
-                BableMediaPersistence.decodeDataImageUri(media.uriString)
+            val isDataImage = BableMediaPersistence.isDataImageUri(media.uriString)
+            val cacheKey = remember(media.uriString) {
+                BableMediaPersistence.mediaMemoryCacheKey(media.uriString)
             }
-            val modelData: Any = dataBytes ?: media.uriString
-            val request = remember(media.uriString, context) {
-                ImageRequest.Builder(context)
-                    .data(modelData)
-                    .crossfade(160)
-                    .build()
+            val initialBytes = remember(cacheKey) {
+                if (isDataImage) BableMediaPersistence.peekCachedDataImageBytes(media.uriString) else null
             }
-            SubcomposeAsyncImage(
-                model = request,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                colorFilter = colorFilter,
-                loading = {
-                    val shimmerBrush = rememberBableShimmerBrush()
-                    Box(modifier = Modifier.fillMaxSize().background(shimmerBrush))
-                },
-                error = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(tokens.surfaceSubtle),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Media unavailable",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.textTertiary,
-                        )
-                    }
-                },
-                modifier = modifier,
-            )
+            val decodedBytes by produceState<ByteArray?>(
+                initialValue = initialBytes,
+                key1 = cacheKey,
+            ) {
+                if (isDataImage && value == null) {
+                    value = BableMediaPersistence.decodeDataImageUriAsync(media.uriString)
+                }
+            }
+
+            val modelData: Any? = if (isDataImage) decodedBytes else media.uriString
+            val request = remember(cacheKey, modelData, context) {
+                if (modelData == null) {
+                    null
+                } else {
+                    ImageRequest.Builder(context)
+                        .data(modelData)
+                        .memoryCacheKey(cacheKey)
+                        .size(960, 720)
+                        .precision(Precision.INEXACT)
+                        .allowHardware(true)
+                        .crossfade(100)
+                        .build()
+                }
+            }
+            Box(modifier = modifier.background(tokens.surfaceSubtle)) {
+                if (request != null) {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = contentDescription,
+                        contentScale = ContentScale.Crop,
+                        colorFilter = colorFilter,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
         is MediaSource.AmbientCanvas -> {
             val brush = remember(tokens.isDark, media.startColorHex, media.endColorHex) {
@@ -474,14 +487,22 @@ fun BableIconCircleButton(
 @Composable
 fun VerifiedBeingDot(modifier: Modifier = Modifier) {
     val tokens = BableThemeTokens.colors
+    val glow = BableThemeTokens.glow
+    val glowAlpha = glow.scaledAlpha(glow.selectedAlpha * 0.55f, maxAlpha = 0.28f)
     Box(
         modifier = modifier
-            .bableAmbientAura(
-                active = true,
-                color = tokens.primary,
-                spread = 5.dp,
-                alphaMultiplier = 0.55f,
-            )
+            .drawWithCache {
+                val radius = size.minDimension * 0.56f + 5.dp.toPx()
+                val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                val brush = Brush.radialGradient(
+                    colors = listOf(tokens.primary.copy(alpha = glowAlpha), Color.Transparent),
+                    center = center,
+                    radius = radius.coerceAtLeast(1f),
+                )
+                onDrawBehind {
+                    drawCircle(brush = brush, radius = radius, center = center)
+                }
+            }
             .size(15.dp)
             .clip(CircleShape)
             .background(tokens.primarySoft),

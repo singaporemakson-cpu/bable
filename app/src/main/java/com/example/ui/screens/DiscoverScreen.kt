@@ -276,12 +276,12 @@ fun DiscoverScreen(
 
         // Stage 3 / 4 / 5 Progressive Content Area
         val showSkeleton = (discoverStage is ProgressiveState.Loading && discoverStage.cached == null) || isSearching
-        val showError = discoverStage is ProgressiveState.Error && discoverStage.cached == null
+        val errorStage = (discoverStage as? ProgressiveState.Error)?.takeIf { it.cached == null }
 
-        if (showError) {
+        if (errorStage != null) {
             item(key = "discover_error") {
                 NetworkErrorRetryCard(
-                    message = (discoverStage as ProgressiveState.Error).message,
+                    message = errorStage.message,
                     onRetry = onRetry,
                     modifier = Modifier.padding(top = 12.dp),
                 )

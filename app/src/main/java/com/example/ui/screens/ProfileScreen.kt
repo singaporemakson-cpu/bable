@@ -73,6 +73,8 @@ import com.example.data.model.FeedPost
 import com.example.data.model.PostType
 import com.example.data.model.PulseSlide
 import com.example.data.model.StoryHighlight
+import com.example.ui.components.FeedPostItem
+import com.example.ui.components.buildPostShareBody
 import com.example.data.model.UserProfile
 import com.example.data.network.ProgressiveState
 import com.example.media.ProfileMediaProcessor
@@ -1247,13 +1249,11 @@ fun PostDetailOverlay(
                     onShare = {
                         val postLink = BableDeepLinks.postUrl(post.id)
                         copyTextToClipboard(context, "Bable Post Link", postLink)
-                        val snippet = post.caption.take(120)
-                        val body = if (snippet.isNotBlank()) {
-                            "${author.displayName} (@${author.username}): \"$snippet\"\n$postLink"
-                        } else {
-                            "View this moment on Bable: $postLink"
-                        }
-                        shareTextViaAndroid(context, "Share Bable Moment", body)
+                        shareTextViaAndroid(
+                            context = context,
+                            title = "Share Bable Moment",
+                            text = buildPostShareBody(post, author),
+                        )
                     },
                     onToggleSave = onToggleSave,
                     onMoreOptions = {

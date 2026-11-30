@@ -9,6 +9,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
+import android.util.LruCache
 import androidx.annotation.DrawableRes
 import com.example.R
 import com.example.data.model.MediaSource
@@ -40,6 +41,11 @@ object BableMediaPersistence {
     private const val DATA_IMAGE_PREFIX = "data:image/"
     private const val VIDEO_DIR_NAME = "bable_videos"
 
+    // 16 MB bounded in-memory byte cache prevents repeat Base64 decoding during fast feed flings
+    private val decodedDataUriCache = object : LruCache<String, ByteArray>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
+    }
+
     private val drawableKeyMap: Map<Int, String> = mapOf(
         R.drawable.img_feed_architecture_1795922968927 to "architecture",
         R.drawable.img_feed_studio_art_1795922972743 to "studio_art",
@@ -58,13 +64,54 @@ object BableMediaPersistence {
     fun isDataImageUri(uriString: String?): Boolean =
         uriString != null && uriString.startsWith(DATA_IMAGE_PREFIX, ignoreCase = true)
 
+    /**
+     * Compact, fast-to-hash Coil memory cache key so Coil never hashes 150 KB Base64 strings on every scroll bind.
+     */
+    fun mediaMemoryCacheKey(uriString: String): String {
+        if (!isDataImageUri(uriString) || uriString.length <= 96) return uriString
+        val len = uriString.length
+        val headHash = uriString.substring(0, 64).hashCode()
+        val midStart = (len / 2 - 24).coerceAtLeast(0)
+        val midHash = uriString.substring(midStart, (midStart + 48).coerceAtMost(len)).hashCode()
+        val tailHash = uriString.substring((len - 64).coerceAtLeast(0)).hashCode()
+        return "bable_b64_${len}_${headHash}_${midHash}_$tailHash"
+    }
+
+    /**
+     * Instant O(1) memory lookup for already-decoded Base64 image bytes (safe to call on main thread).
+     */
+    fun peekCachedDataImageBytes(uriString: String): ByteArray? {
+        if (!isDataImageUri(uriString)) return null
+        return decodedDataUriCache.get(mediaMemoryCacheKey(uriString))
+    }
+
+    /**
+     * Decodes a Base64 data image URI off the main thread and caches it for instant subsequent binds.
+     */
+    suspend fun decodeDataImageUriAsync(uriString: String): ByteArray? {
+        if (!isDataImageUri(uriString)) return null
+        val cacheKey = mediaMemoryCacheKey(uriString)
+        decodedDataUriCache.get(cacheKey)?.let { return it }
+        return withContext(Dispatchers.Default) {
+            decodeAndCache(uriString, cacheKey)
+        }
+    }
+
     fun decodeDataImageUri(uriString: String): ByteArray? {
         if (!isDataImageUri(uriString)) return null
+        val cacheKey = mediaMemoryCacheKey(uriString)
+        decodedDataUriCache.get(cacheKey)?.let { return it }
+        return decodeAndCache(uriString, cacheKey)
+    }
+
+    private fun decodeAndCache(uriString: String, cacheKey: String): ByteArray? {
         val commaIndex = uriString.indexOf(',')
         if (commaIndex <= 0 || commaIndex >= uriString.lastIndex) return null
-        return runCatching {
+        val bytes = runCatching {
             Base64.decode(uriString.substring(commaIndex + 1), Base64.DEFAULT)
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        decodedDataUriCache.put(cacheKey, bytes)
+        return bytes
     }
 
     /**

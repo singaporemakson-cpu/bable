@@ -1,7 +1,9 @@
 package com.example
 
+import com.example.data.firebase.FirestoreSchema
 import com.example.data.links.BableDeepLinkTarget
 import com.example.data.links.BableDeepLinks
+import com.example.data.media.BableMediaPersistence
 import com.example.data.migration.BableDataMigrationManager
 import com.example.data.migration.BableMigrationSnapshot
 import com.example.data.model.CommentItem
@@ -13,7 +15,9 @@ import com.example.data.model.MediaSource
 import com.example.data.model.PostPrivacy
 import com.example.data.model.PostType
 import com.example.data.model.UserProfile
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -120,5 +124,29 @@ class BableRoadmapUnitTest {
         assertEquals(1, parsed.drafts.size)
         assertTrue(parsed.drafts.first().mediaItems.first() is MediaSource.Drawable)
         assertEquals(listOf("uid_2"), parsed.followingIds)
+    }
+
+    @Test
+    fun mediaPersistence_dataImageCache_decodesAndCachesBytes() {
+        val dataUri = "data:image/jpeg;base64,SGVsbG8gQmFibGU="
+        val decoded = BableMediaPersistence.decodeDataImageUri(dataUri)
+        assertNotNull(decoded)
+        assertArrayEquals("Hello Bable".toByteArray(), decoded)
+
+        val cached = BableMediaPersistence.peekCachedDataImageBytes(dataUri)
+        assertNotNull(cached)
+        assertArrayEquals(decoded, cached)
+    }
+
+    @Test
+    fun firestoreSchema_matchesCanonicalCollectionPaths() {
+        assertEquals("users", FirestoreSchema.Collections.USERS)
+        assertEquals("usernames", FirestoreSchema.Collections.USERNAMES)
+        assertEquals("posts", FirestoreSchema.Collections.POSTS)
+        assertEquals("stories", FirestoreSchema.Collections.STORIES)
+        assertEquals("conversations", FirestoreSchema.Collections.CONVERSATIONS)
+        assertEquals("ownerId", FirestoreSchema.Fields.OWNER_ID)
+        assertEquals("authorId", FirestoreSchema.Fields.AUTHOR_ID)
+        assertEquals("memberUids", FirestoreSchema.Fields.MEMBER_UIDS)
     }
 }

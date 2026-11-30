@@ -5,6 +5,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +51,13 @@ import com.example.ui.theme.bableCosmicBackdrop
 import com.example.viewmodel.BableViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 
+private enum class BootstrapCrossfadeStage {
+    LOADING,
+    NEEDS_ONBOARDING,
+    ERROR,
+    READY,
+}
+
 class MainActivity : ComponentActivity() {
     private val pendingDeepLinkFlow = MutableStateFlow<BableDeepLinkTarget?>(null)
 
@@ -65,83 +75,123 @@ class MainActivity : ComponentActivity() {
             val pendingDeepLink by pendingDeepLinkFlow.collectAsStateWithLifecycle()
 
             var showLaunchAnimation by rememberSaveable { mutableStateOf(true) }
+            var signedInContentReady by remember { mutableStateOf(false) }
+
+            val isLaunchContentReady = when (authSession) {
+                AuthSessionState.Loading -> false
+                AuthSessionState.SignedOut -> true
+                is AuthSessionState.SignedIn -> signedInContentReady
+            }
 
             BableTheme(
                 themeMode = prefs.themeMode,
                 glowIntensity = prefs.glowIntensity,
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    when (val session = authSession) {
-                        AuthSessionState.Loading -> {
-                            BableConnectingScreen(
-                                title = "Connecting to Bable",
-                                subtitle = "Verifying session",
-                            )
-                        }
-
-                        AuthSessionState.SignedOut -> {
-                            BableAuthScreen()
-                        }
-
-                        is AuthSessionState.SignedIn -> {
-                            val firebaseUser = session.user
-                            val databaseId = remember(context) {
-                                context.getString(R.string.firestore_database_id)
-                            }
-                            // Strict per-UID keying guarantees zero cross-user ViewModel or listener leakage
-                            key(firebaseUser.uid) {
-                                val bableViewModel: BableViewModel = viewModel(
-                                    key = firebaseUser.uid,
-                                    factory = BableViewModel.factory(
-                                        appContext = context.applicationContext,
-                                        databaseId = databaseId,
-                                        userId = firebaseUser.uid,
-                                        userEmail = firebaseUser.email.orEmpty(),
-                                    ),
+                val tokens = BableThemeTokens.colors
+                // Solid themed backing ensures zero blank flash during auth/feed crossfades
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(tokens.background),
+                ) {
+                    Crossfade(
+                        targetState = authSession,
+                        animationSpec = tween(durationMillis = 280, easing = LinearOutSlowInEasing),
+                        label = "auth_session_crossfade",
+                    ) { session ->
+                        when (session) {
+                            AuthSessionState.Loading -> {
+                                BableConnectingScreen(
+                                    title = "Connecting to Bable",
+                                    subtitle = "Verifying session",
                                 )
-                                val bootstrapState by bableViewModel.profileBootstrapState.collectAsStateWithLifecycle()
+                            }
 
-                                when (val state = bootstrapState) {
-                                    ProfileBootstrapState.Loading -> {
-                                        BableConnectingScreen(
-                                            title = "Connecting to Bable",
-                                            subtitle = "Syncing your Digital Being",
-                                        )
+                            AuthSessionState.SignedOut -> {
+                                signedInContentReady = false
+                                BableAuthScreen()
+                            }
+
+                            is AuthSessionState.SignedIn -> {
+                                val firebaseUser = session.user
+                                val databaseId = remember(context) {
+                                    context.getString(R.string.firestore_database_id)
+                                }
+                                // Strict per-UID keying guarantees zero cross-user ViewModel or listener leakage
+                                key(firebaseUser.uid) {
+                                    val bableViewModel: BableViewModel = viewModel(
+                                        key = firebaseUser.uid,
+                                        factory = BableViewModel.factory(
+                                            appContext = context.applicationContext,
+                                            databaseId = databaseId,
+                                            userId = firebaseUser.uid,
+                                            userEmail = firebaseUser.email.orEmpty(),
+                                        ),
+                                    )
+                                    val bootstrapState by bableViewModel.profileBootstrapState.collectAsStateWithLifecycle()
+                                    val isReadyNow = bootstrapState !is ProfileBootstrapState.Loading
+                                    if (signedInContentReady != isReadyNow) {
+                                        signedInContentReady = isReadyNow
                                     }
 
-                                    ProfileBootstrapState.NeedsOnboarding -> {
-                                        CreateYourBeingScreen(
-                                            suggestedDisplayName = firebaseUser.displayName.orEmpty(),
-                                            suggestedEmail = firebaseUser.email.orEmpty(),
-                                            onCheckUsername = bableViewModel::checkUsernameAvailability,
-                                            onCompleteOnboarding = bableViewModel::completeBeingOnboarding,
-                                            onSignOut = { bableViewModel.signOut(context) },
-                                        )
+                                    val bootstrapStage = when (bootstrapState) {
+                                        ProfileBootstrapState.Loading -> BootstrapCrossfadeStage.LOADING
+                                        ProfileBootstrapState.NeedsOnboarding -> BootstrapCrossfadeStage.NEEDS_ONBOARDING
+                                        is ProfileBootstrapState.Error -> BootstrapCrossfadeStage.ERROR
+                                        is ProfileBootstrapState.Ready -> BootstrapCrossfadeStage.READY
                                     }
 
-                                    is ProfileBootstrapState.Error -> {
-                                        BableBootstrapErrorScreen(
-                                            message = state.message,
-                                            onSignOut = { bableViewModel.signOut(context) },
-                                        )
-                                    }
+                                    Crossfade(
+                                        targetState = bootstrapStage,
+                                        animationSpec = tween(durationMillis = 280, easing = LinearOutSlowInEasing),
+                                        label = "bootstrap_stage_crossfade",
+                                    ) { stage ->
+                                        when (stage) {
+                                            BootstrapCrossfadeStage.LOADING -> {
+                                                BableConnectingScreen(
+                                                    title = "Connecting to Bable",
+                                                    subtitle = "Syncing your Digital Being",
+                                                )
+                                            }
 
-                                    is ProfileBootstrapState.Ready -> {
-                                        BableApp(
-                                            viewModel = bableViewModel,
-                                            pendingDeepLink = pendingDeepLink,
-                                            onConsumeDeepLink = { pendingDeepLinkFlow.value = null },
-                                            onSignOut = { bableViewModel.signOut(context) },
-                                        )
+                                            BootstrapCrossfadeStage.NEEDS_ONBOARDING -> {
+                                                CreateYourBeingScreen(
+                                                    suggestedDisplayName = firebaseUser.displayName.orEmpty(),
+                                                    suggestedEmail = firebaseUser.email.orEmpty(),
+                                                    onCheckUsername = bableViewModel::checkUsernameAvailability,
+                                                    onCompleteOnboarding = bableViewModel::completeBeingOnboarding,
+                                                    onSignOut = { bableViewModel.signOut(context) },
+                                                )
+                                            }
+
+                                            BootstrapCrossfadeStage.ERROR -> {
+                                                val errMessage = (bootstrapState as? ProfileBootstrapState.Error)?.message
+                                                    ?: "Could not sync your Being."
+                                                BableBootstrapErrorScreen(
+                                                    message = errMessage,
+                                                    onSignOut = { bableViewModel.signOut(context) },
+                                                )
+                                            }
+
+                                            BootstrapCrossfadeStage.READY -> {
+                                                BableApp(
+                                                    viewModel = bableViewModel,
+                                                    pendingDeepLink = pendingDeepLink,
+                                                    onConsumeDeepLink = { pendingDeepLinkFlow.value = null },
+                                                    onSignOut = { bableViewModel.signOut(context) },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Cute 120fps animated launch splash plays on every app opening (signed out or signed in)
+                    // Smooth 120fps launch splash waits seamlessly until content behind it is ready, then dissolves gently
                     if (showLaunchAnimation) {
                         BableLaunchSplashOverlay(
+                            isContentReady = isLaunchContentReady,
                             onFinished = { showLaunchAnimation = false },
                         )
                     }

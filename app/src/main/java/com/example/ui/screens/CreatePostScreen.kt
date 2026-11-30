@@ -237,7 +237,12 @@ fun CreatePostScreen(
                     else -> selectedMedia.firstOrNull() ?: curatedSamples.first().second
                 }
 
-                val hasPickedVideo = selectedType == PostType.VIDEO && previewSource is MediaSource.ContentUri
+                val pickedVideo = if (selectedType == PostType.VIDEO) {
+                    previewSource as? MediaSource.ContentUri
+                } else {
+                    null
+                }
+                val hasPickedVideo = pickedVideo != null
 
                 Box(
                     modifier = Modifier
@@ -247,10 +252,10 @@ fun CreatePostScreen(
                         .bableLuminousEdge(cornerRadius = BableRadii.lg, active = true)
                         .border(1.dp, tokens.borderSubtle, RoundedCornerShape(BableRadii.lg)),
                 ) {
-                    if (hasPickedVideo) {
+                    if (pickedVideo != null) {
                         BableFeedVideoPlayer(
-                            media = previewSource,
-                            durationLabel = (previewSource as? MediaSource.ContentUri)?.durationLabel,
+                            media = pickedVideo,
+                            durationLabel = pickedVideo.durationLabel,
                             filterTag = selectedFilter,
                             autoPlay = true,
                             initiallyMuted = false,

@@ -5,7 +5,6 @@ import android.util.Log
 import com.example.data.media.BableMediaPersistence
 import com.example.data.migration.BableBackendProvider
 import com.example.data.migration.BableBackendRepository
-import com.example.data.migration.BableDataMigrationManager
 import com.example.data.migration.BableMigrationReport
 import com.example.data.migration.BableMigrationSnapshot
 import com.example.data.model.ChatMessage
@@ -90,6 +89,15 @@ class FirestoreBableRepository(
 
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // Canonical Firestore collection & owner-document shortcuts backed by FirestoreSchema
+    private val usersCol get() = db.collection(FirestoreSchema.Collections.USERS)
+    private val usernamesCol get() = db.collection(FirestoreSchema.Collections.USERNAMES)
+    private val postsCol get() = db.collection(FirestoreSchema.Collections.POSTS)
+    private val storiesCol get() = db.collection(FirestoreSchema.Collections.STORIES)
+    private val conversationsCol get() = db.collection(FirestoreSchema.Collections.CONVERSATIONS)
+    private val reportsCol get() = db.collection(FirestoreSchema.Collections.REPORTS)
+    private val myUserDoc get() = usersCol.document(uid)
+
     private val _currentUserId = MutableStateFlow(uid)
     override val currentUserId: StateFlow<String> = _currentUserId.asStateFlow()
 
@@ -172,7 +180,7 @@ class FirestoreBableRepository(
     private fun startRealtimeListeners() {
         // 1. Own user profile document (determines Onboarding vs Main App)
         repoScope.launch {
-            db.collection("users").document(uid)
+            myUserDoc
                 .snapshots()
                 .catch { e ->
                     if (e is CancellationException) throw e
@@ -198,12 +206,13 @@ class FirestoreBableRepository(
 
         // 2. Owner-only private account document (hiddenPostIds)
         repoScope.launch {
-            db.collection("users").document(uid).collection("private").document("account")
+            myUserDoc.collection(FirestoreSchema.Subcollections.PRIVATE)
+                .document(FirestoreSchema.Docs.PRIVATE_ACCOUNT)
                 .snapshots()
                 .catch { e -> handleStreamError("users/$uid/private/account", e) }
                 .collect { snap ->
                     if (snap.exists()) {
-                        val list = (snap.get("hiddenPostIds") as? List<*>)
+                        val list = (snap.get(FirestoreSchema.Fields.HIDDEN_POST_IDS) as? List<*>)
                             ?.mapNotNull { it as? String }
                             ?.toSet()
                             ?: emptySet()
@@ -214,8 +223,8 @@ class FirestoreBableRepository(
 
         // 3. Discoverable user profiles
         repoScope.launch {
-            db.collection("users")
-                .whereEqualTo("discoverable", true)
+            usersCol
+                .whereEqualTo(FirestoreSchema.Fields.DISCOVERABLE, true)
                 .limit(100)
                 .snapshots()
                 .catch { e -> handleStreamError("users/discoverable", e) }
@@ -224,7 +233,7 @@ class FirestoreBableRepository(
 
         // 4. Following set
         repoScope.launch {
-            db.collection("users").document(uid).collection("following")
+            myUserDoc.collection(FirestoreSchema.Subcollections.FOLLOWING)
                 .snapshots()
                 .catch { e -> handleStreamError("users/$uid/following", e) }
                 .collect { snap -> _followingIds.value = snap.documents.map { it.id }.toSet() }
@@ -232,7 +241,7 @@ class FirestoreBableRepository(
 
         // 5. Saved posts set
         repoScope.launch {
-            db.collection("users").document(uid).collection("saved")
+            myUserDoc.collection(FirestoreSchema.Subcollections.SAVED)
                 .snapshots()
                 .catch { e -> handleStreamError("users/$uid/saved", e) }
                 .collect { snap -> _savedPostIds.value = snap.documents.map { it.id }.toSet() }
@@ -240,7 +249,7 @@ class FirestoreBableRepository(
 
         // 6. Liked posts set
         repoScope.launch {
-            db.collection("users").document(uid).collection("likedPosts")
+            myUserDoc.collection(FirestoreSchema.Subcollections.LIKED_POSTS)
                 .snapshots()
                 .catch { e -> handleStreamError("users/$uid/likedPosts", e) }
                 .collect { snap -> _likedPostIds.value = snap.documents.map { it.id }.toSet() }
@@ -248,7 +257,7 @@ class FirestoreBableRepository(
 
         // 7. Seen stories set
         repoScope.launch {
-            db.collection("users").document(uid).collection("seenStories")
+            myUserDoc.collection(FirestoreSchema.Subcollections.SEEN_STORIES)
                 .snapshots()
                 .catch { e -> handleStreamError("users/$uid/seenStories", e) }
                 .collect { snap -> _seenStoryIds.value = snap.documents.map { it.id }.toSet() }
@@ -256,16 +265,16 @@ class FirestoreBableRepository(
 
         // 8. Public feed posts + own posts (rules-aligned single-field filters)
         repoScope.launch {
-            db.collection("posts")
-                .whereEqualTo("visibility", PostPrivacy.EVERYONE.name)
+            postsCol
+                .whereEqualTo(FirestoreSchema.Fields.VISIBILITY, PostPrivacy.EVERYONE.name)
                 .limit(60)
                 .snapshots()
                 .catch { e -> handleStreamError("posts/public", e) }
                 .collect { snap -> _publicPostDocs.value = snap.documents }
         }
         repoScope.launch {
-            db.collection("posts")
-                .whereEqualTo("authorId", uid)
+            postsCol
+                .whereEqualTo(FirestoreSchema.Fields.AUTHOR_ID, uid)
                 .limit(60)
                 .snapshots()
                 .catch { e -> handleStreamError("posts/mine", e) }
@@ -274,16 +283,16 @@ class FirestoreBableRepository(
 
         // 9. Active 24h Pulses (public + own)
         repoScope.launch {
-            db.collection("stories")
-                .whereEqualTo("visibility", "EVERYONE")
+            storiesCol
+                .whereEqualTo(FirestoreSchema.Fields.VISIBILITY, PostPrivacy.EVERYONE.name)
                 .limit(40)
                 .snapshots()
                 .catch { e -> handleStreamError("stories/public", e) }
                 .collect { snap -> _publicStoryDocs.value = snap.documents }
         }
         repoScope.launch {
-            db.collection("stories")
-                .whereEqualTo("userId", uid)
+            storiesCol
+                .whereEqualTo(FirestoreSchema.Fields.USER_ID, uid)
                 .limit(10)
                 .snapshots()
                 .catch { e -> handleStreamError("stories/mine", e) }
@@ -292,8 +301,8 @@ class FirestoreBableRepository(
 
         // 10. Conversations where current user is a member
         repoScope.launch {
-            db.collection("conversations")
-                .whereArrayContains("memberUids", uid)
+            conversationsCol
+                .whereArrayContains(FirestoreSchema.Fields.MEMBER_UIDS, uid)
                 .limit(50)
                 .snapshots()
                 .catch { e -> handleStreamError("conversations", e) }
@@ -305,7 +314,7 @@ class FirestoreBableRepository(
 
         // 11. Notifications inbox (owner-only)
         repoScope.launch {
-            db.collection("users").document(uid).collection("notifications")
+            myUserDoc.collection(FirestoreSchema.Subcollections.NOTIFICATIONS)
                 .limit(60)
                 .snapshots()
                 .catch { e -> handleStreamError("users/$uid/notifications", e) }
@@ -319,7 +328,7 @@ class FirestoreBableRepository(
 
         // 12. Drafts (owner-only)
         repoScope.launch {
-            db.collection("users").document(uid).collection("drafts")
+            myUserDoc.collection(FirestoreSchema.Subcollections.DRAFTS)
                 .limit(30)
                 .snapshots()
                 .catch { e -> handleStreamError("users/$uid/drafts", e) }
@@ -1560,14 +1569,14 @@ class FirestoreBableRepository(
             return it.id
         }
 
-        // 2. Look up canonical usernames/{normalized} document and fetch profile if found
+        // 2. Look up canonical usernames/{normalized} document (supports ownerId with legacy uid fallback)
         val targetUid = runCatching {
-            val snap = db.collection("usernames").document(normalized).get().await()
-            snap.getString("uid")
+            val snap = usernamesCol.document(normalized).get().await()
+            snap.getString(FirestoreSchema.Fields.OWNER_ID) ?: snap.getString(FirestoreSchema.Fields.UID)
         }.getOrNull() ?: return null
 
         runCatching {
-            val userDoc = db.collection("users").document(targetUid).get().await()
+            val userDoc = usersCol.document(targetUid).get().await()
             if (userDoc.exists()) {
                 _discoverUserDocs.update { existing ->
                     (existing.filterNot { it.id == userDoc.id } + userDoc)
@@ -1580,16 +1589,16 @@ class FirestoreBableRepository(
     suspend fun ensurePostLoaded(postId: String): Boolean {
         if (_posts.value.any { it.id == postId }) return true
         val doc = runCatching {
-            db.collection("posts").document(postId).get().await()
+            postsCol.document(postId).get().await()
         }.getOrNull() ?: return false
         if (!doc.exists()) return false
         _publicPostDocs.update { existing ->
             (existing.filterNot { it.id == doc.id } + doc)
         }
-        val authorId = doc.getString("authorId")
+        val authorId = doc.getString(FirestoreSchema.Fields.AUTHOR_ID)
         if (!authorId.isNullOrBlank() && !_users.value.containsKey(authorId)) {
             runCatching {
-                val authorDoc = db.collection("users").document(authorId).get().await()
+                val authorDoc = usersCol.document(authorId).get().await()
                 if (authorDoc.exists()) {
                     _discoverUserDocs.update { existing ->
                         (existing.filterNot { it.id == authorDoc.id } + authorDoc)
@@ -1602,113 +1611,44 @@ class FirestoreBableRepository(
 
     // ---- Data Portability & Database Migration (BableBackendRepository) ----
 
-    override suspend fun exportMigrationSnapshot(): BableMigrationSnapshot {
-        val allUsers = _users.value.values.toList()
-        val allPosts = _posts.value.toList()
-        val allPulses = _pulses.value.toList()
-        val allConversations = _conversations.value.toList()
-        val allDrafts = _drafts.value.toList()
-        val allNotifications = _notifications.value.toList()
-
-        return BableMigrationSnapshot(
-            schemaVersion = BableMigrationSnapshot.CURRENT_SCHEMA_VERSION,
-            exportedAtIso = BableDataMigrationManager.currentUtcIso(),
-            sourceBackend = backendProvider.name,
-            sourceDatabaseId = databaseId,
+    override suspend fun exportMigrationSnapshot(): BableMigrationSnapshot =
+        FirestoreMigrationHelper.buildSnapshot(
+            backendProvider = backendProvider,
+            databaseId = databaseId,
             ownerUserId = uid,
             ownerEmail = userEmail,
-            users = allUsers,
-            posts = allPosts,
-            pulses = allPulses,
-            conversations = allConversations,
-            drafts = allDrafts,
-            notifications = allNotifications,
-            followingIds = _followingIds.value.toList(),
-            likedPostIds = _likedPostIds.value.toList(),
-            savedPostIds = _savedPostIds.value.toList(),
+            users = _users.value.values.toList(),
+            posts = _posts.value.toList(),
+            pulses = _pulses.value.toList(),
+            conversations = _conversations.value.toList(),
+            drafts = _drafts.value.toList(),
+            notifications = _notifications.value.toList(),
+            followingIds = _followingIds.value,
+            likedPostIds = _likedPostIds.value,
+            savedPostIds = _savedPostIds.value,
         )
-    }
 
-    override suspend fun importMigrationSnapshot(snapshot: BableMigrationSnapshot): BableMigrationReport {
-        var importedPosts = 0
-        var importedDrafts = 0
-        var skipped = 0
-
-        // 1. Restore owner profile details (displayName, bio, being, customization) if present in snapshot
-        val ownerProfile = snapshot.users.firstOrNull { it.id == snapshot.ownerUserId }
-            ?: snapshot.users.firstOrNull { it.id == uid }
-        if (ownerProfile != null) {
-            runCatching {
-                updateCurrentUserProfile(ownerProfile.displayName, ownerProfile.bio)
-                updateCurrentUserBeing(ownerProfile.being)
-            }.onFailure { err ->
-                if (err is CancellationException) throw err
-                Log.w("BableMigration", "Owner profile restore partial skip: ${err.message}")
-            }
-        }
-
-        // 2. Import owner-authored posts (deduplicated against currently synced posts by type + caption)
-        val existingSignatures = _posts.value
-            .filter { it.authorId == uid }
-            .map { "${it.type.name}|${it.caption.trim()}" }
-            .toMutableSet()
-
-        val postsToImport = snapshot.posts.filter {
-            it.authorId == snapshot.ownerUserId || it.authorId == uid || snapshot.ownerUserId.isBlank()
-        }
-        for (post in postsToImport) {
-            val sig = "${post.type.name}|${post.caption.trim()}"
-            if (sig in existingSignatures) {
-                skipped++
-                continue
-            }
-            publishPost(
-                type = post.type,
-                mediaItems = post.mediaItems,
-                caption = post.caption,
-                textCardTitle = post.textCardTitle,
-                locationOrVibe = post.locationOrVibe,
-                privacy = post.privacy,
-                category = post.category,
-                filterTag = post.filterTag,
-            )
-            existingSignatures.add(sig)
-            importedPosts++
-        }
-
-        // 3. Import drafts (deduplicated)
-        val existingDraftSigs = _drafts.value
-            .map { "${it.type.name}|${it.caption.trim()}" }
-            .toMutableSet()
-        for (draft in snapshot.drafts) {
-            val sig = "${draft.type.name}|${draft.caption.trim()}"
-            if (sig in existingDraftSigs) {
-                skipped++
-                continue
-            }
-            saveDraft(
-                type = draft.type,
-                caption = draft.caption,
-                mediaItems = draft.mediaItems,
-                privacy = draft.privacy,
-                filterTag = draft.filterTag,
-            )
-            existingDraftSigs.add(sig)
-            importedDrafts++
-        }
-
-        return BableMigrationReport(
-            action = "IMPORT",
-            schemaVersion = snapshot.schemaVersion,
-            usersCount = if (ownerProfile != null) 1 else 0,
-            postsCount = importedPosts,
-            commentsCount = 0,
-            pulsesCount = 0,
-            conversationsCount = 0,
-            draftsCount = importedDrafts,
-            skippedCount = skipped,
-            details = "Migrated $importedPosts posts and $importedDrafts drafts into ${backendProvider.displayName}" +
-                if (skipped > 0) " ($skipped duplicates skipped)." else ".",
+    override suspend fun importMigrationSnapshot(snapshot: BableMigrationSnapshot): BableMigrationReport =
+        FirestoreMigrationHelper.importSnapshot(
+            snapshot = snapshot,
+            currentUid = uid,
+            backendProvider = backendProvider,
+            existingPosts = _posts.value,
+            existingDrafts = _drafts.value,
+            onRestoreProfile = ::updateCurrentUserProfile,
+            onRestoreBeing = ::updateCurrentUserBeing,
+            onPublishPost = { type, mediaItems, caption, textCardTitle, locationOrVibe, privacy, category, filterTag ->
+                publishPost(
+                    type = type,
+                    mediaItems = mediaItems,
+                    caption = caption,
+                    textCardTitle = textCardTitle,
+                    locationOrVibe = locationOrVibe,
+                    privacy = privacy,
+                    category = category,
+                    filterTag = filterTag,
+                )
+            },
+            onSaveDraft = ::saveDraft,
         )
-    }
 }
