@@ -419,6 +419,9 @@ object BableDataMigrationManager {
                 if (!media.posterUri.isNullOrBlank()) {
                     put("posterUri", media.posterUri)
                 }
+                if (!media.durationLabel.isNullOrBlank()) {
+                    put("durationLabel", media.durationLabel)
+                }
             }
             is MediaSource.Drawable -> {
                 val bundledKey = BableMediaPersistence.drawableResToBundledKey(media.resId)
@@ -446,6 +449,7 @@ object BableDataMigrationManager {
             "URI" -> MediaSource.ContentUri(
                 uriString = obj.optString("uri", ""),
                 posterUri = obj.optNullableString("posterUri"),
+                durationLabel = obj.optNullableString("durationLabel"),
             )
             "BUNDLED" -> {
                 val res = BableMediaPersistence.bundledKeyToDrawableRes(obj.optString("drawableKey"))

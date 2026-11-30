@@ -79,24 +79,17 @@ jobs:
         working-directory: ${{ steps.locate.outputs.project_dir }}
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON || vars.GOOGLE_SERVICES_JSON }}
+          APK_SHA1: ${{ steps.keystore.outputs.sha1 }}
         run: |
           python3 - <<'PY'
           import base64, json, os, shutil, sys
 
           dest = "app/google-services.json"
-          if not os.path.isfile(dest) and os.path.isfile("google-services.json"):
-              shutil.copyfile("google-services.json", dest)
-              print("Copied root google-services.json to app/google-services.json.")
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
 
-          if not os.path.isfile(dest):
-              raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
-              if not raw.strip():
-                  print(
-                      "::error::app/google-services.json is missing. Keep it out of public repos by adding a GitHub Actions secret named GOOGLE_SERVICES_JSON (Repo Settings -> Secrets and variables -> Actions -> New repository secret) containing either the raw JSON or base64 of app/google-services.json.",
-                      file=sys.stderr,
-                  )
-                  sys.exit(1)
-
+          if raw.strip():
+              if os.path.isfile(dest):
+                  print("::warning::app/google-services.json was found in checkout; overwriting with GOOGLE_SERVICES_JSON secret. Keep google-services.json out of git.")
               cleaned = raw.lstrip("\ufeff").strip()
               content = None
               try:
@@ -119,6 +112,15 @@ jobs:
               os.makedirs("app", exist_ok=True)
               with open(dest, "w", encoding="utf-8") as fh:
                   fh.write(content + "\n")
+          elif not os.path.isfile(dest) and os.path.isfile("google-services.json"):
+              shutil.copyfile("google-services.json", dest)
+              print("::warning::Copied root google-services.json to app/google-services.json. Move it into the GOOGLE_SERVICES_JSON secret and remove it from git.")
+          elif not os.path.isfile(dest):
+              print(
+                  "::error::app/google-services.json is missing. Add a GitHub Actions secret named GOOGLE_SERVICES_JSON (Repo Settings -> Secrets and variables -> Actions -> New repository secret) containing the contents of app/google-services.json.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
 
           with open(dest, "r", encoding="utf-8") as fh:
               parsed = json.load(fh)
@@ -130,14 +132,35 @@ jobs:
               )
               sys.exit(1)
 
+          target_pkg = "com.aistudio.bable.xqvrkm"
           pkg_names = [
               c.get("client_info", {}).get("android_client_info", {}).get("package_name")
               for c in parsed.get("client", [])
           ]
-          if "com.aistudio.bable.xqvrkm" not in pkg_names:
+          if target_pkg not in pkg_names:
               print(
-                  f"::warning::app/google-services.json packages {pkg_names} do not include com.aistudio.bable.xqvrkm.",
+                  f"::warning::app/google-services.json packages {pkg_names} do not include {target_pkg}.",
               )
+
+          apk_sha1_norm = os.environ.get("APK_SHA1", "").replace(":", "").strip().lower()
+          registered_hashes = set()
+          for client in parsed.get("client", []):
+              pkg = client.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              if pkg != target_pkg:
+                  continue
+              for oauth in client.get("oauth_client", []):
+                  cert = (oauth.get("android_info") or {}).get("certificate_hash", "")
+                  if cert:
+                      registered_hashes.add(cert.replace(":", "").strip().lower())
+
+          if apk_sha1_norm and registered_hashes:
+              if apk_sha1_norm in registered_hashes:
+                  print(f"Verified APK SHA-1 matches Firebase OAuth certificate_hash ({os.environ.get('APK_SHA1')}).")
+              else:
+                  print(
+                      f"::warning::APK SHA-1 ({os.environ.get('APK_SHA1')}) is NOT listed in google-services.json oauth_client hashes {sorted(registered_hashes)}. Google Sign-In on phone will fail unless debug.keystore.base64 matches or this SHA-1 is added in Firebase Console."
+                  )
+
           print("Validated app/google-services.json successfully.")
           PY
 

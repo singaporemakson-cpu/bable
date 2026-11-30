@@ -42,7 +42,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -365,6 +369,7 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
     val tokens = BableThemeTokens.colors
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var devLabExpanded by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
@@ -376,15 +381,20 @@ fun SettingsScreen(
         val json = pendingExportJson
         pendingExportJson = null
         if (uri != null && !json.isNullOrBlank()) {
-            val writeRes = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { stream ->
-                    stream.write(json.toByteArray(Charsets.UTF_8))
-                } ?: error("Could not open destination file")
-            }
-            localMigrationNotice = if (writeRes.isSuccess) {
-                "Snapshot file saved successfully. Keep this JSON file to migrate to any future database."
-            } else {
-                "Could not write snapshot file: ${writeRes.exceptionOrNull()?.message ?: "unknown error"}"
+            localMigrationNotice = "Saving snapshot file…"
+            coroutineScope.launch {
+                val writeRes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: error("Could not open destination file")
+                    }
+                }
+                localMigrationNotice = if (writeRes.isSuccess) {
+                    "Snapshot file saved successfully. Keep this JSON file to migrate to any future database."
+                } else {
+                    "Could not write snapshot file: ${writeRes.exceptionOrNull()?.message ?: "unknown error"}"
+                }
             }
         }
     }
@@ -393,15 +403,21 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            val readRes = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: error("Could not open snapshot file")
-            }
-            readRes.onSuccess { rawJson ->
-                localMigrationNotice = null
-                onImportMigrationSnapshot(rawJson)
-            }.onFailure { err ->
-                localMigrationNotice = "Could not read file: ${err.message ?: "invalid selection"}"
+            localMigrationNotice = "Reading snapshot file…"
+            coroutineScope.launch {
+                val readRes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: error("Could not open snapshot file")
+                    }
+                }
+                readRes.onSuccess { rawJson ->
+                    localMigrationNotice = null
+                    onImportMigrationSnapshot(rawJson)
+                }.onFailure { err ->
+                    localMigrationNotice = "Could not read file: ${err.message ?: "invalid selection"}"
+                }
             }
         }
     }

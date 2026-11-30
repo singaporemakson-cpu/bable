@@ -12,11 +12,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -27,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,7 +47,6 @@ import com.example.ui.components.BableConnectingScreen
 import com.example.ui.components.BableLaunchSplashOverlay
 import com.example.ui.components.BablePillButton
 import com.example.ui.screens.BableAuthScreen
-import com.example.ui.screens.CreateYourBeingScreen
 import com.example.ui.theme.BableTheme
 import com.example.ui.theme.BableThemeTokens
 import com.example.ui.theme.bableCosmicBackdrop
@@ -52,8 +54,7 @@ import com.example.viewmodel.BableViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private enum class BootstrapCrossfadeStage {
-    LOADING,
-    NEEDS_ONBOARDING,
+    CONNECTING,
     ERROR,
     READY,
 }
@@ -88,7 +89,7 @@ class MainActivity : ComponentActivity() {
                 glowIntensity = prefs.glowIntensity,
             ) {
                 val tokens = BableThemeTokens.colors
-                // Solid themed backing ensures zero blank flash during auth/feed crossfades
+                // Solid themed backing guarantees zero blank flash during auth/feed crossfades
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -108,7 +109,9 @@ class MainActivity : ComponentActivity() {
                             }
 
                             AuthSessionState.SignedOut -> {
-                                signedInContentReady = false
+                                LaunchedEffect(Unit) {
+                                    signedInContentReady = false
+                                }
                                 BableAuthScreen()
                             }
 
@@ -126,41 +129,38 @@ class MainActivity : ComponentActivity() {
                                             databaseId = databaseId,
                                             userId = firebaseUser.uid,
                                             userEmail = firebaseUser.email.orEmpty(),
+                                            userDisplayName = firebaseUser.displayName.orEmpty(),
+                                            userPhotoUrl = firebaseUser.photoUrl?.toString(),
                                         ),
                                     )
                                     val bootstrapState by bableViewModel.profileBootstrapState.collectAsStateWithLifecycle()
-                                    val isReadyNow = bootstrapState !is ProfileBootstrapState.Loading
-                                    if (signedInContentReady != isReadyNow) {
+                                    val isReadyNow = bootstrapState is ProfileBootstrapState.Ready ||
+                                        bootstrapState is ProfileBootstrapState.Error
+                                    LaunchedEffect(isReadyNow) {
                                         signedInContentReady = isReadyNow
                                     }
 
                                     val bootstrapStage = when (bootstrapState) {
-                                        ProfileBootstrapState.Loading -> BootstrapCrossfadeStage.LOADING
-                                        ProfileBootstrapState.NeedsOnboarding -> BootstrapCrossfadeStage.NEEDS_ONBOARDING
+                                        ProfileBootstrapState.Loading,
+                                        ProfileBootstrapState.NeedsOnboarding -> BootstrapCrossfadeStage.CONNECTING
                                         is ProfileBootstrapState.Error -> BootstrapCrossfadeStage.ERROR
                                         is ProfileBootstrapState.Ready -> BootstrapCrossfadeStage.READY
                                     }
 
                                     Crossfade(
                                         targetState = bootstrapStage,
-                                        animationSpec = tween(durationMillis = 280, easing = LinearOutSlowInEasing),
+                                        animationSpec = tween(durationMillis = 300, easing = LinearOutSlowInEasing),
                                         label = "bootstrap_stage_crossfade",
                                     ) { stage ->
                                         when (stage) {
-                                            BootstrapCrossfadeStage.LOADING -> {
+                                            BootstrapCrossfadeStage.CONNECTING -> {
                                                 BableConnectingScreen(
                                                     title = "Connecting to Bable",
-                                                    subtitle = "Syncing your Digital Being",
-                                                )
-                                            }
-
-                                            BootstrapCrossfadeStage.NEEDS_ONBOARDING -> {
-                                                CreateYourBeingScreen(
-                                                    suggestedDisplayName = firebaseUser.displayName.orEmpty(),
-                                                    suggestedEmail = firebaseUser.email.orEmpty(),
-                                                    onCheckUsername = bableViewModel::checkUsernameAvailability,
-                                                    onCompleteOnboarding = bableViewModel::completeBeingOnboarding,
-                                                    onSignOut = { bableViewModel.signOut(context) },
+                                                    subtitle = if (bootstrapState is ProfileBootstrapState.NeedsOnboarding) {
+                                                        "Setting up your Digital Being"
+                                                    } else {
+                                                        "Syncing your Digital Being"
+                                                    },
                                                 )
                                             }
 
@@ -169,6 +169,7 @@ class MainActivity : ComponentActivity() {
                                                     ?: "Could not sync your Being."
                                                 BableBootstrapErrorScreen(
                                                     message = errMessage,
+                                                    onRetry = { bableViewModel.retryBootstrap() },
                                                     onSignOut = { bableViewModel.signOut(context) },
                                                 )
                                             }
@@ -212,6 +213,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun BableBootstrapErrorScreen(
     message: String,
+    onRetry: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     val tokens = BableThemeTokens.colors
@@ -229,7 +231,7 @@ private fun BableBootstrapErrorScreen(
         ) {
             BableBrandMark(showTagline = false)
             Text(
-                text = "Could not sync your Being",
+                text = "Could not connect to Bable",
                 style = MaterialTheme.typography.titleLarge,
                 color = tokens.textPrimary,
             )
@@ -239,11 +241,20 @@ private fun BableBootstrapErrorScreen(
                 color = tokens.textSecondary,
                 textAlign = TextAlign.Center,
             )
-            BablePillButton(
-                text = "Sign out and try again",
-                filled = true,
-                onClick = onSignOut,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BablePillButton(
+                    text = "Try Again",
+                    filled = true,
+                    onClick = onRetry,
+                    modifier = Modifier.testTag("bootstrap_retry_button"),
+                )
+                BablePillButton(
+                    text = "Sign Out",
+                    filled = false,
+                    onClick = onSignOut,
+                    modifier = Modifier.testTag("bootstrap_sign_out_button"),
+                )
+            }
         }
     }
 }

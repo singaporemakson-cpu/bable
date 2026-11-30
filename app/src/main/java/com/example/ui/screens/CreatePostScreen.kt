@@ -67,6 +67,7 @@ import com.example.ui.theme.rememberLuminousTextBrush
 @Composable
 fun CreatePostScreen(
     drafts: List<DraftPost>,
+    isPublishing: Boolean = false,
     onSaveDraft: (PostType, String, List<MediaSource>, PostPrivacy, String) -> Unit,
     onDeleteDraft: (String) -> Unit,
     onPublish: (
@@ -78,6 +79,7 @@ fun CreatePostScreen(
         privacy: PostPrivacy,
         category: DiscoverCategory,
         filterTag: String,
+        onSuccess: () -> Unit,
     ) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -123,8 +125,9 @@ fun CreatePostScreen(
         }
     }
 
-    val canPublish = when (selectedType) {
+    val canPublish = !isPublishing && when (selectedType) {
         PostType.TEXT -> caption.isNotBlank()
+        PostType.VIDEO -> selectedMedia.any { it is MediaSource.ContentUri }
         else -> selectedMedia.isNotEmpty() || caption.isNotBlank()
     }
 
@@ -206,10 +209,23 @@ fun CreatePostScreen(
                             .background(if (active) tokens.primary else tokens.surface)
                             .clickable {
                                 selectedType = mode
-                                if (mode == PostType.CAROUSEL && selectedMedia.size < 2) {
-                                    selectedMedia = curatedSamples.take(3).map { it.second }
-                                } else if (mode != PostType.TEXT && selectedMedia.isEmpty()) {
-                                    selectedMedia = listOf(curatedSamples.first().second)
+                                when (mode) {
+                                    PostType.CAROUSEL -> {
+                                        if (selectedMedia.size < 2) {
+                                            selectedMedia = curatedSamples.take(3).map { it.second }
+                                        }
+                                    }
+                                    PostType.VIDEO -> {
+                                        if (selectedMedia.none { it is MediaSource.ContentUri }) {
+                                            selectedMedia = emptyList()
+                                        }
+                                    }
+                                    PostType.PHOTO -> {
+                                        if (selectedMedia.isEmpty()) {
+                                            selectedMedia = listOf(curatedSamples.first().second)
+                                        }
+                                    }
+                                    PostType.TEXT -> Unit
                                 }
                             }
                             .padding(vertical = 9.dp),
@@ -261,6 +277,34 @@ fun CreatePostScreen(
                             initiallyMuted = false,
                             modifier = Modifier.fillMaxSize(),
                         )
+                    } else if (selectedType == PostType.VIDEO) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(tokens.surfaceElevated)
+                                .clickable {
+                                    singleMediaPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+                                    )
+                                }
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            BableDimensionalIcon(type = BableIconType.CAMERA, size = 34.dp, selected = true)
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Pick a video from your device",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = tokens.textPrimary,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Your video will play in preview and in the feed",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textSecondary,
+                            )
+                        }
                     } else {
                         BableMediaView(
                             media = previewSource,
@@ -358,32 +402,34 @@ fun CreatePostScreen(
 
                 // Curated quick studio thumbnails & filter tone selector
                 if (selectedType != PostType.TEXT) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(curatedSamples) { (label, media) ->
-                            val isSelected = selectedMedia.contains(media)
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 78.dp, height = 56.dp)
-                                    .clip(RoundedCornerShape(BableRadii.sm))
-                                    .border(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) tokens.primary else tokens.border,
-                                        shape = RoundedCornerShape(BableRadii.sm),
+                    if (selectedType != PostType.VIDEO) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(curatedSamples) { (label, media) ->
+                                val isSelected = selectedMedia.contains(media)
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 78.dp, height = 56.dp)
+                                        .clip(RoundedCornerShape(BableRadii.sm))
+                                        .border(
+                                            width = if (isSelected) 2.dp else 1.dp,
+                                            color = if (isSelected) tokens.primary else tokens.border,
+                                            shape = RoundedCornerShape(BableRadii.sm),
+                                        )
+                                        .clickable {
+                                            selectedMedia = if (selectedType == PostType.CAROUSEL) {
+                                                if (isSelected && selectedMedia.size > 1) selectedMedia - media
+                                                else (selectedMedia + media).distinct()
+                                            } else {
+                                                listOf(media)
+                                            }
+                                        },
+                                ) {
+                                    BableMediaView(
+                                        media = media,
+                                        contentDescription = label,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
-                                    .clickable {
-                                        selectedMedia = if (selectedType == PostType.CAROUSEL) {
-                                            if (isSelected && selectedMedia.size > 1) selectedMedia - media
-                                            else (selectedMedia + media).distinct()
-                                        } else {
-                                            listOf(media)
-                                        }
-                                    },
-                            ) {
-                                BableMediaView(
-                                    media = media,
-                                    contentDescription = label,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                                }
                             }
                         }
                     }
@@ -533,22 +579,41 @@ fun CreatePostScreen(
                         .testTag("save_draft_button"),
                 )
                 BablePillButton(
-                    text = "Publish",
+                    text = if (isPublishing) "Publishing…" else "Publish",
                     filled = true,
                     enabled = canPublish,
                     onClick = {
+                        val trimmedCaption = caption.trim()
+                        val resolvedCaption = trimmedCaption.ifBlank {
+                            "Synced a new ${selectedType.label.lowercase()} moment"
+                        }
+                        val payloadMedia = if (selectedType == PostType.TEXT) {
+                            listOf(
+                                MediaSource.AmbientCanvas(
+                                    startColorHex = 0xFFEDE8FF,
+                                    endColorHex = 0xFFF9EFF6,
+                                    accentText = trimmedCaption.take(120),
+                                ),
+                            )
+                        } else {
+                            selectedMedia
+                        }
                         onPublish(
                             selectedType,
-                            if (selectedType == PostType.TEXT) emptyList() else selectedMedia,
-                            caption.ifBlank { "Synced a new ${selectedType.label.lowercase()} moment" },
-                            if (selectedType == PostType.TEXT) textTitle else null,
-                            vibeTag,
+                            payloadMedia,
+                            resolvedCaption,
+                            if (selectedType == PostType.TEXT) textTitle.trim().ifBlank { null } else null,
+                            vibeTag.trim().ifBlank { null },
                             selectedPrivacy,
                             selectedCategory,
                             selectedFilter,
-                        )
-                        caption = ""
-                        vibeTag = ""
+                        ) {
+                            caption = ""
+                            vibeTag = ""
+                            if (selectedType == PostType.VIDEO) {
+                                selectedMedia = emptyList()
+                            }
+                        }
                     },
                     modifier = Modifier
                         .weight(1.3f)

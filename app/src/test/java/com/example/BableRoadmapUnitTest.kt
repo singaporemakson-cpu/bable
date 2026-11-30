@@ -25,7 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class BableRoadmapUnitTest {
 
     @Test
@@ -120,6 +120,7 @@ class BableRoadmapUnitTest {
         assertEquals(1, parsed.posts.size)
         val restoredMedia = parsed.posts.first().mediaItems.first() as MediaSource.ContentUri
         assertEquals("data:image/jpeg;base64,/9j/4AAQ", restoredMedia.posterUri)
+        assertEquals("0:14", restoredMedia.durationLabel)
         assertEquals(1, parsed.posts.first().comments.size)
         assertEquals(1, parsed.drafts.size)
         assertTrue(parsed.drafts.first().mediaItems.first() is MediaSource.Drawable)

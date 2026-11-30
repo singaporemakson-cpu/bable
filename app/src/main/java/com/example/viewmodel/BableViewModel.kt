@@ -68,12 +68,16 @@ class BableViewModel(
     databaseId: String,
     userId: String,
     userEmail: String,
+    userDisplayName: String = "",
+    userPhotoUrl: String? = null,
 ) : ViewModel() {
 
     private val repository = FirestoreBableRepository(
         db = FirebaseFirestore.getInstance(databaseId),
         uid = userId,
         userEmail = userEmail,
+        userDisplayName = userDisplayName,
+        userPhotoUrl = userPhotoUrl,
         appContext = appContext.applicationContext,
         databaseId = databaseId,
     )
@@ -162,6 +166,9 @@ class BableViewModel(
     private val _isMigrationBusy = MutableStateFlow(false)
     val isMigrationBusy: StateFlow<Boolean> = _isMigrationBusy.asStateFlow()
 
+    private val _isPublishing = MutableStateFlow(false)
+    val isPublishing: StateFlow<Boolean> = _isPublishing.asStateFlow()
+
     private val _lastMigrationReport = MutableStateFlow<BableMigrationReport?>(null)
     val lastMigrationReport: StateFlow<BableMigrationReport?> = _lastMigrationReport.asStateFlow()
 
@@ -185,6 +192,10 @@ class BableViewModel(
         viewModelScope.launch {
             GoogleAuthManager.signOut(context)
         }
+    }
+
+    fun retryBootstrap() {
+        repository.retryBootstrap()
     }
 
     suspend fun checkUsernameAvailability(rawUsername: String): UsernameStatus {
@@ -463,30 +474,42 @@ class BableViewModel(
         category: DiscoverCategory,
         filterTag: String,
         onPublished: () -> Unit,
-    ) = launchSafe("Could not publish moment") {
-        val prepared = mediaItems.map { item ->
-            if (item is MediaSource.ContentUri) {
-                when (type) {
-                    PostType.VIDEO -> repository.prepareVideoMedia(item.uriString)
-                    PostType.CAROUSEL -> repository.prepareCarouselPhoto(item.uriString)
-                    else -> mediaUploadService.prepareMedia(item.uriString)
+    ) {
+        if (_isPublishing.value) return
+        viewModelScope.launch {
+            _isPublishing.value = true
+            try {
+                val prepared = mediaItems.map { item ->
+                    if (item is MediaSource.ContentUri) {
+                        when (type) {
+                            PostType.VIDEO -> repository.prepareVideoMedia(item.uriString)
+                            PostType.CAROUSEL -> repository.prepareCarouselPhoto(item.uriString)
+                            else -> mediaUploadService.prepareMedia(item.uriString)
+                        }
+                    } else {
+                        item
+                    }
                 }
-            } else {
-                item
+                postService.publishPost(
+                    type = type,
+                    mediaItems = prepared,
+                    caption = caption,
+                    textCardTitle = textCardTitle,
+                    locationOrVibe = locationOrVibe,
+                    privacy = privacy,
+                    category = category,
+                    filterTag = filterTag,
+                )
+                showBanner("Moment saved online to Bable")
+                onPublished()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showBanner(e.message ?: "Could not publish moment. Check your connection.")
+            } finally {
+                _isPublishing.value = false
             }
         }
-        postService.publishPost(
-            type = type,
-            mediaItems = prepared,
-            caption = caption,
-            textCardTitle = textCardTitle,
-            locationOrVibe = locationOrVibe,
-            privacy = privacy,
-            category = category,
-            filterTag = filterTag,
-        )
-        showBanner("Moment saved online to Bable")
-        onPublished()
     }
 
     fun exportMigrationSnapshotJson(onReady: (json: String, report: BableMigrationReport) -> Unit) {
@@ -732,6 +755,8 @@ class BableViewModel(
             databaseId: String,
             userId: String,
             userEmail: String,
+            userDisplayName: String = "",
+            userPhotoUrl: String? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 BableViewModel(
@@ -739,6 +764,8 @@ class BableViewModel(
                     databaseId = databaseId,
                     userId = userId,
                     userEmail = userEmail,
+                    userDisplayName = userDisplayName,
+                    userPhotoUrl = userPhotoUrl,
                 )
             }
         }

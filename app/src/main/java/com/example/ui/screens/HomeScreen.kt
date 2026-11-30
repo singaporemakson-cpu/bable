@@ -227,36 +227,48 @@ fun HomeScreen(
                         key = { it.id },
                         contentType = { post -> post.type },
                     ) { post ->
-                        val author = users[post.authorId]
-                        if (author != null) {
-                            FeedPostItem(
-                                post = post,
-                                author = author,
-                                onAuthorClick = { onOpenProfile(author.id) },
-                                onOpenPost = { onOpenPost(post) },
-                                onToggleLike = {
-                                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleLike(post.id)
-                                },
-                                onDoubleTapLike = {
-                                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onDoubleTapLike(post.id)
-                                },
-                                onOpenComments = {
-                                    commentSheetPostId = post.id
-                                    onLoadComments(post.id, false)
-                                },
-                                onShare = { shareSheetPost = post },
-                                onToggleSave = {
-                                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleSave(post.id)
-                                },
-                                onMoreOptions = { optionsSheetPost = post },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 640.dp),
+                        val author = users[post.authorId] ?: remember(post.authorId) {
+                            UserProfile(
+                                id = post.authorId,
+                                displayName = "Bable Being",
+                                username = "being_${post.authorId.take(6).ifBlank { "user" }}",
+                                bio = "",
+                                being = com.example.data.model.DigitalBeingConfig(
+                                    bodyColorHex = 0xFF9C86FAL,
+                                    auraColorHex = 0xFFD9CFFFL,
+                                ),
+                                followersCount = 0,
+                                followingCount = 0,
+                                postsCount = 0,
                             )
                         }
+                        FeedPostItem(
+                            post = post,
+                            author = author,
+                            onAuthorClick = { onOpenProfile(author.id) },
+                            onOpenPost = { onOpenPost(post) },
+                            onToggleLike = {
+                                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleLike(post.id)
+                            },
+                            onDoubleTapLike = {
+                                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDoubleTapLike(post.id)
+                            },
+                            onOpenComments = {
+                                commentSheetPostId = post.id
+                                onLoadComments(post.id, false)
+                            },
+                            onShare = { shareSheetPost = post },
+                            onToggleSave = {
+                                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleSave(post.id)
+                            },
+                            onMoreOptions = { optionsSheetPost = post },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 640.dp),
+                        )
                     }
 
                     // Smooth Infinite Scroll Footer

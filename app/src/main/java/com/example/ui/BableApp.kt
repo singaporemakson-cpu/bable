@@ -42,14 +42,20 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.links.BableDeepLinkTarget
+import com.example.data.model.DigitalBeingConfig
+import com.example.data.model.UserProfile
 import com.example.data.network.ProgressiveState
 import com.example.ui.components.BableBottomNavigationBar
 import com.example.ui.components.BableBrandMark
+import com.example.ui.components.BableConnectingStatusPill
+import com.example.ui.components.BableIconCircleButton
 import com.example.ui.components.BableNavigationRail
 import com.example.ui.components.BableTab
 import com.example.ui.components.DigitalBeingAvatar
+import com.example.ui.icons.BableIconType
 import com.example.ui.motion.BableMotion
 import com.example.ui.motion.rememberReducedMotion
 import com.example.ui.screens.ChatDetailScreen
@@ -107,6 +113,7 @@ fun BableApp(
     val connectivityState by viewModel.connectivityState.collectAsStateWithLifecycle()
     val devNetworkProfile by viewModel.devNetworkProfile.collectAsStateWithLifecycle()
     val isMigrationBusy by viewModel.isMigrationBusy.collectAsStateWithLifecycle()
+    val isPublishing by viewModel.isPublishing.collectAsStateWithLifecycle()
     val lastMigrationReport by viewModel.lastMigrationReport.collectAsStateWithLifecycle()
 
     val feedStage by viewModel.feedStage.collectAsStateWithLifecycle()
@@ -277,9 +284,10 @@ fun BableApp(
 
                         BableTab.CREATE -> CreatePostScreen(
                             drafts = drafts,
+                            isPublishing = isPublishing,
                             onSaveDraft = viewModel::saveDraft,
                             onDeleteDraft = viewModel::deleteDraft,
-                            onPublish = { type, media, caption, title, vibe, privacy, cat, filter ->
+                            onPublish = { type, media, caption, title, vibe, privacy, cat, filter, onSuccess ->
                                 viewModel.publishPost(
                                     type = type,
                                     mediaItems = media,
@@ -289,7 +297,10 @@ fun BableApp(
                                     privacy = privacy,
                                     category = cat,
                                     filterTag = filter,
-                                    onPublished = { selectedTab = BableTab.HOME },
+                                    onPublished = {
+                                        onSuccess()
+                                        selectedTab = BableTab.HOME
+                                    },
                                 )
                             },
                         )
@@ -447,6 +458,11 @@ fun BableApp(
                             onDeleteHighlight = viewModel::deleteHighlight,
                             onReorderHighlights = viewModel::reorderHighlights,
                         )
+                    } else {
+                        DeepLinkOverlayFallback(
+                            label = "Syncing profile…",
+                            onBack = { popOverlay() },
+                        )
                     }
                 }
 
@@ -542,8 +558,20 @@ fun BableApp(
                     DisposableEffect(pid) { onDispose { viewModel.cancelRequest("comments_$pid") } }
 
                     val post = posts.firstOrNull { it.id == pid }
-                    val author = post?.let { users[it.authorId] }
-                    if (post != null && author != null) {
+                    if (post != null) {
+                        val author = users[post.authorId] ?: UserProfile(
+                            id = post.authorId,
+                            displayName = "Bable Being",
+                            username = "being",
+                            bio = "",
+                            being = DigitalBeingConfig(
+                                bodyColorHex = 0xFF9C86FAL,
+                                auraColorHex = 0xFFD9CFFFL,
+                            ),
+                            followersCount = 0,
+                            followingCount = 0,
+                            postsCount = 0,
+                        )
                         PostDetailOverlay(
                             post = post,
                             author = author,
@@ -568,6 +596,11 @@ fun BableApp(
                             onReportPost = {
                                 viewModel.reportPost(post.id)
                             },
+                        )
+                    } else {
+                        DeepLinkOverlayFallback(
+                            label = "Syncing moment…",
+                            onBack = { popOverlay() },
                         )
                     }
                 }
@@ -626,5 +659,34 @@ fun BableApp(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DeepLinkOverlayFallback(
+    label: String,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val tokens = BableThemeTokens.colors
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tokens.background)
+            .bableCosmicBackdrop(alphaScale = 0.85f)
+            .statusBarsPadding()
+            .padding(16.dp),
+    ) {
+        BableIconCircleButton(
+            icon = BableIconType.BACK,
+            contentDescription = "Back",
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.TopStart),
+        )
+        BableConnectingStatusPill(
+            visible = true,
+            label = label,
+            modifier = Modifier.align(Alignment.Center),
+        )
     }
 }

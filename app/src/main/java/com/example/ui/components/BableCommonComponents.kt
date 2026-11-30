@@ -205,7 +205,8 @@ fun BableMediaView(
             }
 
             val modelData: Any? = if (isDataImage) decodedBytes else media.uriString
-            val request = remember(cacheKey, modelData, context) {
+            val wasCachedInMemory = initialBytes != null
+            val request = remember(cacheKey, modelData, wasCachedInMemory, context) {
                 if (modelData == null) {
                     null
                 } else {
@@ -215,7 +216,7 @@ fun BableMediaView(
                         .size(960, 720)
                         .precision(Precision.INEXACT)
                         .allowHardware(true)
-                        .crossfade(100)
+                        .crossfade(if (wasCachedInMemory) 0 else 90)
                         .build()
                 }
             }

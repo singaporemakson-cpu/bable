@@ -321,13 +321,34 @@ object BableMediaPersistence {
 
     private fun compressBitmapToDataUri(bitmap: Bitmap, maxBytes: Int): String {
         val qualities = intArrayOf(76, 64, 52, 42, 32)
+        var working = bitmap
         var lastBytes = ByteArray(0)
-        for (quality in qualities) {
-            val baos = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-            val bytes = baos.toByteArray()
-            lastBytes = bytes
-            if (bytes.size <= maxBytes) break
+        try {
+            repeat(3) { attempt ->
+                for (quality in qualities) {
+                    val baos = ByteArrayOutputStream()
+                    working.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    val bytes = baos.toByteArray()
+                    lastBytes = bytes
+                    if (bytes.size <= maxBytes) {
+                        val b64 = Base64.encodeToString(lastBytes, Base64.NO_WRAP)
+                        return "data:image/jpeg;base64,$b64"
+                    }
+                }
+                if (attempt < 2) {
+                    val nextW = (working.width * 0.72f).roundToInt().coerceAtLeast(160)
+                    val nextH = (working.height * 0.72f).roundToInt().coerceAtLeast(160)
+                    val shrunk = Bitmap.createScaledBitmap(working, nextW, nextH, true)
+                    if (working !== bitmap && working !== shrunk) {
+                        working.recycle()
+                    }
+                    working = shrunk
+                }
+            }
+        } finally {
+            if (working !== bitmap) {
+                working.recycle()
+            }
         }
         val b64 = Base64.encodeToString(lastBytes, Base64.NO_WRAP)
         return "data:image/jpeg;base64,$b64"

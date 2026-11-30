@@ -61,6 +61,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.util.Date
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface ProfileBootstrapState {
     data object Loading : ProfileBootstrapState
@@ -81,6 +82,8 @@ class FirestoreBableRepository(
     private val db: FirebaseFirestore,
     private val uid: String,
     private val userEmail: String,
+    private val userDisplayName: String = "",
+    private val userPhotoUrl: String? = null,
     private val appContext: Context? = null,
     private val databaseId: String = "",
 ) : BableBackendRepository {
@@ -88,6 +91,8 @@ class FirestoreBableRepository(
     override val backendProvider: BableBackendProvider = BableBackendProvider.FIREBASE_FIRESTORE
 
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val autoProvisioningStarted = AtomicBoolean(false)
+    private val fetchedAuthorIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     // Canonical Firestore collection & owner-document shortcuts backed by FirestoreSchema
     private val usersCol get() = db.collection(FirestoreSchema.Collections.USERS)
@@ -193,12 +198,14 @@ class FirestoreBableRepository(
                     _myProfileDoc.value = snap
                     if (!snap.exists()) {
                         _profileBootstrapState.value = ProfileBootstrapState.NeedsOnboarding
+                        launchSilentProvisioning()
                     } else {
                         val profile = FirestoreMappers.snapshotToUserProfile(snap, isFollowing = false)
                         if (profile != null) {
                             _profileBootstrapState.value = ProfileBootstrapState.Ready(profile)
                         } else {
                             _profileBootstrapState.value = ProfileBootstrapState.NeedsOnboarding
+                            launchSilentProvisioning()
                         }
                     }
                 }
@@ -270,7 +277,10 @@ class FirestoreBableRepository(
                 .limit(60)
                 .snapshots()
                 .catch { e -> handleStreamError("posts/public", e) }
-                .collect { snap -> _publicPostDocs.value = snap.documents }
+                .collect { snap ->
+                    _publicPostDocs.value = snap.documents
+                    ensureAuthorsLoaded(snap.documents)
+                }
         }
         repoScope.launch {
             postsCol
@@ -436,11 +446,138 @@ class FirestoreBableRepository(
         }
     }
 
+    fun retryBootstrap() {
+        autoProvisioningStarted.set(false)
+        _profileBootstrapState.value = ProfileBootstrapState.Loading
+        repoScope.launch {
+            runCatching { myUserDoc.get().await() }
+                .onSuccess { snap ->
+                    _myProfileDoc.value = snap
+                    val profile = if (snap.exists()) {
+                        FirestoreMappers.snapshotToUserProfile(snap, isFollowing = false)
+                    } else {
+                        null
+                    }
+                    if (profile != null) {
+                        _profileBootstrapState.value = ProfileBootstrapState.Ready(profile)
+                    } else {
+                        _profileBootstrapState.value = ProfileBootstrapState.NeedsOnboarding
+                        launchSilentProvisioning()
+                    }
+                }
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    _profileBootstrapState.value = ProfileBootstrapState.Error(
+                        err.localizedMessage ?: "Could not connect to Bable. Check your internet and try again.",
+                    )
+                }
+        }
+    }
+
+    /**
+     * Silently creates a brand-new user's Digital Being & unique @handle in the background
+     * immediately after Google Sign-In — zero long sign-up form.
+     */
+    private fun launchSilentProvisioning() {
+        if (uid.isBlank()) return
+        if (!autoProvisioningStarted.compareAndSet(false, true)) return
+
+        repoScope.launch {
+            val emailPrefix = userEmail.substringBefore("@").trim()
+            val derivedDisplayName = userDisplayName.trim()
+                .ifBlank { emailPrefix.replace('.', ' ').replace('_', ' ').trim() }
+                .ifBlank { "Bable Being" }
+                .take(50)
+
+            val rawSeed = (userDisplayName.ifBlank { emailPrefix })
+                .lowercase()
+                .replace(Regex("[^a-z0-9_]"), "")
+                .take(18)
+
+            val fallbackBase = "being_${uid.take(6).lowercase().replace(Regex("[^a-z0-9]"), "x")}"
+            val cleanSeed = if (rawSeed.length >= 3 && UsernameValidator.validateLocally(rawSeed) == null) {
+                rawSeed
+            } else {
+                fallbackBase
+            }
+
+            val candidates = buildList {
+                add(cleanSeed)
+                val uidSuffix = uid.takeLast(4).lowercase().replace(Regex("[^a-z0-9]"), "7")
+                add("${cleanSeed.take(16)}_$uidSuffix")
+                repeat(4) { idx ->
+                    val rand = ((uid.hashCode().toLong() + System.nanoTime() + idx * 97L) and 0x7FFFFFFFL) % 9000 + 1000
+                    add("${cleanSeed.take(15)}$rand")
+                }
+                add(fallbackBase)
+            }.distinct()
+
+            val defaultBeing = DigitalBeingConfig(
+                bodyColorHex = 0xFF9C86FAL,
+                auraColorHex = 0xFFD9CFFFL,
+                cheekColorHex = 0xFFFFA8BEL,
+                moodLabel = "In sync",
+            )
+
+            var lastError: Throwable? = null
+            for (candidate in candidates) {
+                if (UsernameValidator.validateLocally(candidate) != null) continue
+                val res = completeBeingOnboarding(
+                    displayName = derivedDisplayName,
+                    rawUsername = candidate,
+                    bio = "",
+                    being = defaultBeing,
+                    avatarPhotoUri = userPhotoUrl,
+                )
+                if (res.isSuccess) {
+                    return@launch
+                }
+                val err = res.exceptionOrNull()
+                lastError = err
+                if (err !is UsernameAlreadyTakenException) {
+                    break
+                }
+            }
+
+            autoProvisioningStarted.set(false)
+            _profileBootstrapState.value = ProfileBootstrapState.Error(
+                lastError?.localizedMessage ?: "Could not finish setting up your Bable account. Please try again.",
+            )
+        }
+    }
+
+    private fun ensureAuthorsLoaded(postDocs: List<DocumentSnapshot>) {
+        val missingIds = postDocs.mapNotNull { it.getString(FirestoreSchema.Fields.AUTHOR_ID) }
+            .distinct()
+            .filter { authorId ->
+                authorId.isNotBlank() &&
+                    authorId != uid &&
+                    !_users.value.containsKey(authorId) &&
+                    fetchedAuthorIds.add(authorId)
+            }
+        if (missingIds.isEmpty()) return
+
+        repoScope.launch {
+            missingIds.forEach { authorId ->
+                runCatching {
+                    val doc = usersCol.document(authorId).get().await()
+                    if (doc.exists()) {
+                        _discoverUserDocs.update { existing ->
+                            (existing.filterNot { it.id == doc.id } + doc)
+                        }
+                    }
+                }.onFailure {
+                    fetchedAuthorIds.remove(authorId)
+                }
+            }
+        }
+    }
+
     fun observeCommentsForPost(postId: String) {
         if (commentListenerJobs.containsKey(postId)) return
         commentListenerJobs[postId] = repoScope.launch {
-            db.collection("posts").document(postId).collection("comments")
-                .whereEqualTo("postId", postId)
+            postsCol.document(postId).collection(FirestoreSchema.Subcollections.COMMENTS)
+                .whereEqualTo(FirestoreSchema.Fields.POST_ID, postId)
                 .limit(100)
                 .snapshots()
                 .catch { e -> handleStreamError("posts/$postId/comments", e) }
@@ -458,8 +595,8 @@ class FirestoreBableRepository(
     fun ensureMessagesListener(conversationId: String) {
         if (messageListenerJobs.containsKey(conversationId)) return
         messageListenerJobs[conversationId] = repoScope.launch {
-            db.collection("conversations").document(conversationId).collection("messages")
-                .whereArrayContains("memberUids", uid)
+            conversationsCol.document(conversationId).collection(FirestoreSchema.Subcollections.MESSAGES)
+                .whereArrayContains(FirestoreSchema.Fields.MEMBER_UIDS, uid)
                 .limit(100)
                 .snapshots()
                 .catch { e -> handleStreamError("conversations/$conversationId/messages", e) }
@@ -519,9 +656,10 @@ class FirestoreBableRepository(
             return Result.failure(IllegalArgumentException("Display name is required."))
         }
 
-        val usernameRef = db.collection("usernames").document(normalized)
-        val userRef = db.collection("users").document(uid)
-        val privateRef = userRef.collection("private").document("account")
+        val usernameRef = usernamesCol.document(normalized)
+        val userRef = myUserDoc
+        val privateRef = userRef.collection(FirestoreSchema.Subcollections.PRIVATE)
+            .document(FirestoreSchema.Docs.PRIVATE_ACCOUNT)
 
         return try {
             db.runTransaction { tx ->
@@ -764,14 +902,15 @@ class FirestoreBableRepository(
     override suspend fun refreshFeed() {
         // Real-time snapshot listeners automatically stay synced; this forces a fresh check of public posts.
         try {
-            val snap = db.collection("posts")
-                .whereEqualTo("visibility", PostPrivacy.EVERYONE.name)
+            val snap = postsCol
+                .whereEqualTo(FirestoreSchema.Fields.VISIBILITY, PostPrivacy.EVERYONE.name)
                 .limit(60)
                 .get()
                 .await()
             _publicPostDocs.value = snap.documents
+            ensureAuthorsLoaded(snap.documents)
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.LIST, "posts")
+            handleFirestoreError(e, OperationType.LIST, FirestoreSchema.Collections.POSTS)
         }
     }
 
@@ -783,9 +922,9 @@ class FirestoreBableRepository(
         if (pulseId in _seenStoryIds.value) return
         val path = "users/$uid/seenStories/$pulseId"
         try {
-            db.collection("users").document(uid)
-                .collection("seenStories").document(pulseId)
-                .set(mapOf("storyId" to pulseId, "seenAt" to FieldValue.serverTimestamp()))
+            myUserDoc
+                .collection(FirestoreSchema.Subcollections.SEEN_STORIES).document(pulseId)
+                .set(mapOf(FirestoreSchema.Fields.STORY_ID to pulseId, FirestoreSchema.Fields.SEEN_AT to FieldValue.serverTimestamp()))
                 .await()
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
@@ -842,38 +981,38 @@ class FirestoreBableRepository(
         category: DiscoverCategory,
         filterTag: String,
     ): FeedPost {
-        val docRef = db.collection("posts").document()
+        val docRef = postsCol.document()
         val videoDurationLabel = if (type == PostType.VIDEO) {
             (mediaItems.firstOrNull() as? MediaSource.ContentUri)?.durationLabel
         } else {
             null
         }
         val payloadRaw: Map<String, Any?> = mapOf(
-            "authorId" to uid,
+            FirestoreSchema.Fields.AUTHOR_ID to uid,
             "type" to type.name,
             "mediaItems" to mediaItems.take(10).map { FirestoreMappers.mediaSourceToMap(it) },
             "caption" to caption.trim().take(2000),
             "textCardTitle" to textCardTitle?.trim()?.take(120)?.ifBlank { null },
             "videoDurationLabel" to videoDurationLabel?.take(24),
             "locationOrVibe" to locationOrVibe?.trim()?.take(80)?.ifBlank { null },
-            "likesCount" to 0,
-            "commentsCount" to 0,
-            "visibility" to privacy.name,
+            FirestoreSchema.Fields.LIKES_COUNT to 0,
+            FirestoreSchema.Fields.COMMENTS_COUNT to 0,
+            FirestoreSchema.Fields.VISIBILITY to privacy.name,
             "category" to category.name,
             "filterTag" to filterTag.take(40),
             "taggedUserIds" to emptyList<String>(),
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp(),
+            FirestoreSchema.Fields.CREATED_AT to FieldValue.serverTimestamp(),
+            FirestoreSchema.Fields.UPDATED_AT to FieldValue.serverTimestamp(),
         )
         val payload = payloadRaw.filterValues { it != null }.mapValues { it.value!! }
         try {
             val batch = db.batch()
             batch.set(docRef, payload)
             batch.update(
-                db.collection("users").document(uid),
+                myUserDoc,
                 mapOf(
-                    "postsCount" to FieldValue.increment(1L),
-                    "updatedAt" to FieldValue.serverTimestamp(),
+                    FirestoreSchema.Fields.POSTS_COUNT to FieldValue.increment(1L),
+                    FirestoreSchema.Fields.UPDATED_AT to FieldValue.serverTimestamp(),
                 ),
             )
             batch.commit().await()
@@ -904,13 +1043,13 @@ class FirestoreBableRepository(
         val currentPostsCount = _users.value[uid]?.postsCount ?: 0
         try {
             val batch = db.batch()
-            batch.delete(db.collection("posts").document(postId))
+            batch.delete(postsCol.document(postId))
             if (currentPostsCount > 0) {
                 batch.update(
-                    db.collection("users").document(uid),
+                    myUserDoc,
                     mapOf(
-                        "postsCount" to FieldValue.increment(-1L),
-                        "updatedAt" to FieldValue.serverTimestamp(),
+                        FirestoreSchema.Fields.POSTS_COUNT to FieldValue.increment(-1L),
+                        FirestoreSchema.Fields.UPDATED_AT to FieldValue.serverTimestamp(),
                     ),
                 )
             }
@@ -921,7 +1060,7 @@ class FirestoreBableRepository(
     }
 
     suspend fun reportTarget(targetType: String, targetId: String, reason: String) {
-        val docRef = db.collection("reports").document()
+        val docRef = reportsCol.document()
         try {
             docRef.set(
                 mapOf(
@@ -929,7 +1068,7 @@ class FirestoreBableRepository(
                     "targetType" to targetType,
                     "targetId" to targetId,
                     "reason" to reason.trim().take(300).ifEmpty { "Inappropriate content" },
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    FirestoreSchema.Fields.CREATED_AT to FieldValue.serverTimestamp(),
                 ),
             ).await()
         } catch (e: Exception) {
@@ -944,7 +1083,7 @@ class FirestoreBableRepository(
         privacy: PostPrivacy,
         filterTag: String,
     ) {
-        val docRef = db.collection("users").document(uid).collection("drafts").document()
+        val docRef = myUserDoc.collection(FirestoreSchema.Subcollections.DRAFTS).document()
         try {
             docRef.set(
                 mapOf(
@@ -953,7 +1092,7 @@ class FirestoreBableRepository(
                     "mediaItems" to mediaItems.take(10).map { FirestoreMappers.mediaSourceToMap(it) },
                     "privacy" to privacy.name,
                     "filterTag" to filterTag.take(40),
-                    "updatedAt" to FieldValue.serverTimestamp(),
+                    FirestoreSchema.Fields.UPDATED_AT to FieldValue.serverTimestamp(),
                 ),
             ).await()
         } catch (e: Exception) {
@@ -963,7 +1102,7 @@ class FirestoreBableRepository(
 
     override suspend fun deleteDraft(draftId: String) {
         try {
-            db.collection("users").document(uid).collection("drafts").document(draftId).delete().await()
+            myUserDoc.collection(FirestoreSchema.Subcollections.DRAFTS).document(draftId).delete().await()
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "users/$uid/drafts/$draftId")
         }
@@ -971,15 +1110,16 @@ class FirestoreBableRepository(
 
     override suspend fun hidePost(postId: String) {
         val next = (_hiddenPostIds.value + postId).take(200).toList()
-        val ref = db.collection("users").document(uid).collection("private").document("account")
+        val ref = myUserDoc.collection(FirestoreSchema.Subcollections.PRIVATE)
+            .document(FirestoreSchema.Docs.PRIVATE_ACCOUNT)
         try {
             ref.set(
                 mapOf(
-                    "uid" to uid,
-                    "email" to userEmail.take(160),
-                    "hiddenPostIds" to next,
-                    "blockedUserIds" to emptyList<String>(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
+                    FirestoreSchema.Fields.UID to uid,
+                    FirestoreSchema.Fields.EMAIL to userEmail.take(160),
+                    FirestoreSchema.Fields.HIDDEN_POST_IDS to next,
+                    FirestoreSchema.Fields.BLOCKED_USER_IDS to emptyList<String>(),
+                    FirestoreSchema.Fields.UPDATED_AT to FieldValue.serverTimestamp(),
                 ),
             ).await()
         } catch (e: Exception) {
