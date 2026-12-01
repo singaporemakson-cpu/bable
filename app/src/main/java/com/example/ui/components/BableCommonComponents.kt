@@ -59,7 +59,7 @@ import com.example.ui.theme.bableNotificationPulse
 import com.example.ui.theme.rememberLuminousTextBrush
 
 /**
- * Minimalist Bable brand mark combining a cute luminous double-sync orb with refined gradient-kissed typography.
+ * Refined Bable brand mark combining the sculpted geometric Bable emblem with clean typography.
  */
 @Composable
 fun BableBrandMark(
@@ -67,42 +67,14 @@ fun BableBrandMark(
     showTagline: Boolean = false,
 ) {
     val tokens = BableThemeTokens.colors
-    val glow = BableThemeTokens.glow
     val brandTextBrush = rememberLuminousTextBrush(accent = tokens.primary)
-    val haloAlpha = glow.scaledAlpha(if (tokens.isDark) 0.30f else 0.20f, 0.38f)
 
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .drawWithCache {
-                    val s = size.minDimension.coerceAtLeast(1f)
-                    val haloBrush = Brush.radialGradient(
-                        colors = listOf(glow.ambientPrimary.copy(alpha = haloAlpha), Color.Transparent),
-                        center = Offset(s * 0.50f, s * 0.52f),
-                        radius = s * 0.64f,
-                    )
-                    val orb1Brush = Brush.radialGradient(
-                        colors = listOf(Color.White, tokens.primary, tokens.primaryGlow),
-                        center = Offset(s * 0.32f, s * 0.34f),
-                        radius = s * 0.42f,
-                    )
-                    val orb2Brush = Brush.radialGradient(
-                        colors = listOf(Color.White, tokens.accentRose, tokens.primary),
-                        center = Offset(s * 0.62f, s * 0.38f),
-                        radius = s * 0.36f,
-                    )
-                    onDrawBehind {
-                        drawCircle(brush = haloBrush, radius = s * 0.64f, center = Offset(s * 0.50f, s * 0.52f))
-                        drawCircle(brush = orb1Brush, radius = s * 0.30f, center = Offset(s * 0.36f, s * 0.50f))
-                        drawCircle(brush = orb2Brush, radius = s * 0.24f, center = Offset(s * 0.68f, s * 0.54f))
-                    }
-                },
-        )
+        BableLogoMark(size = 30.dp)
         Column {
             Text(
                 text = "Bable",

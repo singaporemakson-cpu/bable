@@ -36,22 +36,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.media.BableMediaPersistence
 import com.example.data.model.DiscoverCategory
 import com.example.data.model.DraftPost
 import com.example.data.model.MediaSource
 import com.example.data.model.PostPrivacy
 import com.example.data.model.PostType
 import com.example.ui.components.BableFeedVideoPlayer
+import kotlinx.coroutines.launch
 import com.example.ui.components.BableMediaView
 import com.example.ui.components.BablePillButton
 import com.example.ui.icons.BableDimensionalIcon
@@ -85,6 +89,8 @@ fun CreatePostScreen(
 ) {
     val tokens = BableThemeTokens.colors
     val glow = BableThemeTokens.glow
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val headingBrush = rememberLuminousTextBrush(accent = glow.createGlow)
     var selectedType by remember { mutableStateOf(PostType.PHOTO) }
     var selectedMedia by remember {
@@ -113,7 +119,23 @@ fun CreatePostScreen(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) {
-            selectedMedia = listOf(MediaSource.ContentUri(uri.toString()))
+            val rawUri = uri.toString()
+            selectedMedia = listOf(MediaSource.ContentUri(rawUri))
+            if (selectedType == PostType.VIDEO) {
+                coroutineScope.launch {
+                    val prepared = BableMediaPersistence.prepareVideoForPlayback(context.applicationContext, rawUri)
+                    val currentFirst = selectedMedia.firstOrNull() as? MediaSource.ContentUri
+                    if (selectedType == PostType.VIDEO && currentFirst?.uriString == rawUri) {
+                        selectedMedia = listOf(
+                            MediaSource.ContentUri(
+                                uriString = prepared.playableUri,
+                                posterUri = prepared.posterDataUri,
+                                durationLabel = prepared.durationLabel,
+                            ),
+                        )
+                    }
+                }
+            }
         }
     }
 

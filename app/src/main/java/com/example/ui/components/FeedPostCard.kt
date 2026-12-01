@@ -253,6 +253,8 @@ fun FeedPostItem(
                         media = media,
                         durationLabel = post.videoDurationLabel,
                         filterTag = post.filterTag,
+                        autoPlay = true,
+                        initiallyMuted = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(4f / 3f),

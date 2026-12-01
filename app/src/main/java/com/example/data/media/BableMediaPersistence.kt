@@ -197,18 +197,13 @@ object BableMediaPersistence {
     ): Pair<String?, String?> = withContext(Dispatchers.IO) {
         val retriever = MediaMetadataRetriever()
         try {
-            if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
-                retriever.setDataSource(uri.path)
-            } else {
-                retriever.setDataSource(context, uri)
-            }
+            setRetrieverDataSourceSafely(context, retriever, uri)
 
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
             val durationLabel = durationMs?.takeIf { it > 0L }?.let { formatDurationMs(it) }
 
-            val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: retriever.frameAtTime
+            val frame = extractRepresentativeFrame(retriever)
             val posterUri = if (frame != null) {
                 try {
                     val scaled = scaleBitmapDown(frame, maxDimension = 640)
@@ -230,6 +225,72 @@ object BableMediaPersistence {
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    /**
+     * Fast local first-frame Bitmap extraction for immediate preview before video playback starts.
+     */
+    suspend fun extractFirstFrameBitmap(
+        context: Context,
+        uriString: String,
+        maxDimension: Int = 640,
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return@withContext null
+        val retriever = MediaMetadataRetriever()
+        try {
+            setRetrieverDataSourceSafely(context, retriever, uri)
+            val frame = extractRepresentativeFrame(retriever) ?: return@withContext null
+            val scaled = scaleBitmapDown(frame, maxDimension = maxDimension)
+            if (scaled !== frame) frame.recycle()
+            scaled
+        } catch (e: Exception) {
+            Log.w(TAG, "First-frame bitmap extraction skipped for $uriString: ${e.message}")
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun setRetrieverDataSourceSafely(
+        context: Context,
+        retriever: MediaMetadataRetriever,
+        uri: Uri,
+    ) {
+        when (uri.scheme) {
+            "file" -> {
+                val path = uri.path
+                if (!path.isNullOrBlank()) {
+                    java.io.FileInputStream(File(path)).use { fis ->
+                        retriever.setDataSource(fis.fd)
+                    }
+                } else {
+                    retriever.setDataSource(context, uri)
+                }
+            }
+            "content" -> {
+                val applied = runCatching {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                        if (afd.declaredLength < 0L) {
+                            retriever.setDataSource(afd.fileDescriptor)
+                        } else {
+                            retriever.setDataSource(afd.fileDescriptor, afd.startOffset, afd.declaredLength)
+                        }
+                        true
+                    } ?: false
+                }.getOrDefault(false)
+                if (!applied) {
+                    retriever.setDataSource(context, uri)
+                }
+            }
+            "http", "https" -> retriever.setDataSource(uri.toString(), emptyMap())
+            else -> retriever.setDataSource(context, uri)
+        }
+    }
+
+    private fun extractRepresentativeFrame(retriever: MediaMetadataRetriever): Bitmap? {
+        return retriever.getFrameAtTime(100_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: retriever.frameAtTime
     }
 
     fun formatDurationMs(durationMs: Long): String {

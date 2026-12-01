@@ -6,7 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -76,7 +79,28 @@ class MainActivity : ComponentActivity() {
             val pendingDeepLink by pendingDeepLinkFlow.collectAsStateWithLifecycle()
 
             var showLaunchAnimation by rememberSaveable { mutableStateOf(true) }
+            var isPostLoginSplash by remember { mutableStateOf(false) }
+            var hadSignedOutSession by remember { mutableStateOf(false) }
             var signedInContentReady by remember { mutableStateOf(false) }
+
+            // Trigger a seamless logo handoff when signing in from the Auth screen -> Feed
+            LaunchedEffect(authSession) {
+                when (authSession) {
+                    AuthSessionState.SignedOut -> {
+                        hadSignedOutSession = true
+                        signedInContentReady = false
+                    }
+                    is AuthSessionState.SignedIn -> {
+                        if (hadSignedOutSession) {
+                            hadSignedOutSession = false
+                            signedInContentReady = false
+                            isPostLoginSplash = true
+                            showLaunchAnimation = true
+                        }
+                    }
+                    AuthSessionState.Loading -> Unit
+                }
+            }
 
             val isLaunchContentReady = when (authSession) {
                 AuthSessionState.Loading -> false
@@ -84,103 +108,141 @@ class MainActivity : ComponentActivity() {
                 is AuthSessionState.SignedIn -> signedInContentReady
             }
 
+            // Subtle depth settle on the content layer as the splash curtain dissolves directly into view
+            val contentSettleScale by animateFloatAsState(
+                targetValue = if (showLaunchAnimation) 0.985f else 1f,
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                label = "splash_content_settle_scale",
+            )
+
             BableTheme(
                 themeMode = prefs.themeMode,
                 glowIntensity = prefs.glowIntensity,
             ) {
                 val tokens = BableThemeTokens.colors
-                // Solid themed backing guarantees zero blank flash during auth/feed crossfades
+                // Solid themed backing guarantees zero blank flash during auth/feed transitions
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(tokens.background),
                 ) {
-                    Crossfade(
-                        targetState = authSession,
-                        animationSpec = tween(durationMillis = 280, easing = LinearOutSlowInEasing),
-                        label = "auth_session_crossfade",
-                    ) { session ->
-                        when (session) {
-                            AuthSessionState.Loading -> {
-                                BableConnectingScreen(
-                                    title = "Connecting to Bable",
-                                    subtitle = "Verifying session",
-                                )
-                            }
-
-                            AuthSessionState.SignedOut -> {
-                                LaunchedEffect(Unit) {
-                                    signedInContentReady = false
-                                }
-                                BableAuthScreen()
-                            }
-
-                            is AuthSessionState.SignedIn -> {
-                                val firebaseUser = session.user
-                                val databaseId = remember(context) {
-                                    context.getString(R.string.firestore_database_id)
-                                }
-                                // Strict per-UID keying guarantees zero cross-user ViewModel or listener leakage
-                                key(firebaseUser.uid) {
-                                    val bableViewModel: BableViewModel = viewModel(
-                                        key = firebaseUser.uid,
-                                        factory = BableViewModel.factory(
-                                            appContext = context.applicationContext,
-                                            databaseId = databaseId,
-                                            userId = firebaseUser.uid,
-                                            userEmail = firebaseUser.email.orEmpty(),
-                                            userDisplayName = firebaseUser.displayName.orEmpty(),
-                                            userPhotoUrl = firebaseUser.photoUrl?.toString(),
-                                        ),
-                                    )
-                                    val bootstrapState by bableViewModel.profileBootstrapState.collectAsStateWithLifecycle()
-                                    val isReadyNow = bootstrapState is ProfileBootstrapState.Ready ||
-                                        bootstrapState is ProfileBootstrapState.Error
-                                    LaunchedEffect(isReadyNow) {
-                                        signedInContentReady = isReadyNow
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = contentSettleScale
+                                scaleY = contentSettleScale
+                            },
+                    ) {
+                        Crossfade(
+                            targetState = authSession,
+                            animationSpec = tween(
+                                durationMillis = if (showLaunchAnimation) 0 else 260,
+                                easing = LinearOutSlowInEasing,
+                            ),
+                            label = "auth_session_crossfade",
+                        ) { session ->
+                            when (session) {
+                                AuthSessionState.Loading -> {
+                                    // Behind the active splash overlay keep a clean themed canvas (no competing spinner)
+                                    if (showLaunchAnimation) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(tokens.background),
+                                        )
+                                    } else {
+                                        BableConnectingScreen(
+                                            title = "Connecting to Bable",
+                                            subtitle = "Verifying session",
+                                        )
                                     }
+                                }
 
-                                    val bootstrapStage = when (bootstrapState) {
-                                        ProfileBootstrapState.Loading,
-                                        ProfileBootstrapState.NeedsOnboarding -> BootstrapCrossfadeStage.CONNECTING
-                                        is ProfileBootstrapState.Error -> BootstrapCrossfadeStage.ERROR
-                                        is ProfileBootstrapState.Ready -> BootstrapCrossfadeStage.READY
+                                AuthSessionState.SignedOut -> {
+                                    BableAuthScreen()
+                                }
+
+                                is AuthSessionState.SignedIn -> {
+                                    val firebaseUser = session.user
+                                    val databaseId = remember(context) {
+                                        context.getString(R.string.firestore_database_id)
                                     }
+                                    // Strict per-UID keying guarantees zero cross-user ViewModel or listener leakage
+                                    key(firebaseUser.uid) {
+                                        val bableViewModel: BableViewModel = viewModel(
+                                            key = firebaseUser.uid,
+                                            factory = BableViewModel.factory(
+                                                appContext = context.applicationContext,
+                                                databaseId = databaseId,
+                                                userId = firebaseUser.uid,
+                                                userEmail = firebaseUser.email.orEmpty(),
+                                                userDisplayName = firebaseUser.displayName.orEmpty(),
+                                                userPhotoUrl = firebaseUser.photoUrl?.toString(),
+                                            ),
+                                        )
+                                        val bootstrapState by bableViewModel.profileBootstrapState.collectAsStateWithLifecycle()
+                                        val isReadyNow = bootstrapState is ProfileBootstrapState.Ready ||
+                                            bootstrapState is ProfileBootstrapState.Error
+                                        LaunchedEffect(isReadyNow) {
+                                            signedInContentReady = isReadyNow
+                                        }
 
-                                    Crossfade(
-                                        targetState = bootstrapStage,
-                                        animationSpec = tween(durationMillis = 300, easing = LinearOutSlowInEasing),
-                                        label = "bootstrap_stage_crossfade",
-                                    ) { stage ->
-                                        when (stage) {
-                                            BootstrapCrossfadeStage.CONNECTING -> {
-                                                BableConnectingScreen(
-                                                    title = "Connecting to Bable",
-                                                    subtitle = if (bootstrapState is ProfileBootstrapState.NeedsOnboarding) {
-                                                        "Setting up your Digital Being"
+                                        val bootstrapStage = when (bootstrapState) {
+                                            ProfileBootstrapState.Loading,
+                                            ProfileBootstrapState.NeedsOnboarding -> BootstrapCrossfadeStage.CONNECTING
+                                            is ProfileBootstrapState.Error -> BootstrapCrossfadeStage.ERROR
+                                            is ProfileBootstrapState.Ready -> BootstrapCrossfadeStage.READY
+                                        }
+
+                                        // When the splash curtain is covering the screen, swap straight to READY behind it
+                                        // (0ms crossfade) so there is NEVER a double-fade through a connecting screen!
+                                        Crossfade(
+                                            targetState = bootstrapStage,
+                                            animationSpec = tween(
+                                                durationMillis = if (showLaunchAnimation) 0 else 260,
+                                                easing = LinearOutSlowInEasing,
+                                            ),
+                                            label = "bootstrap_stage_crossfade",
+                                        ) { stage ->
+                                            when (stage) {
+                                                BootstrapCrossfadeStage.CONNECTING -> {
+                                                    if (showLaunchAnimation) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .background(tokens.background),
+                                                        )
                                                     } else {
-                                                        "Syncing your Digital Being"
-                                                    },
-                                                )
-                                            }
+                                                        BableConnectingScreen(
+                                                            title = "Connecting to Bable",
+                                                            subtitle = if (bootstrapState is ProfileBootstrapState.NeedsOnboarding) {
+                                                                "Setting up your Digital Being"
+                                                            } else {
+                                                                "Syncing your Digital Being"
+                                                            },
+                                                        )
+                                                    }
+                                                }
 
-                                            BootstrapCrossfadeStage.ERROR -> {
-                                                val errMessage = (bootstrapState as? ProfileBootstrapState.Error)?.message
-                                                    ?: "Could not sync your Being."
-                                                BableBootstrapErrorScreen(
-                                                    message = errMessage,
-                                                    onRetry = { bableViewModel.retryBootstrap() },
-                                                    onSignOut = { bableViewModel.signOut(context) },
-                                                )
-                                            }
+                                                BootstrapCrossfadeStage.ERROR -> {
+                                                    val errMessage = (bootstrapState as? ProfileBootstrapState.Error)?.message
+                                                        ?: "Could not sync your Being."
+                                                    BableBootstrapErrorScreen(
+                                                        message = errMessage,
+                                                        onRetry = { bableViewModel.retryBootstrap() },
+                                                        onSignOut = { bableViewModel.signOut(context) },
+                                                    )
+                                                }
 
-                                            BootstrapCrossfadeStage.READY -> {
-                                                BableApp(
-                                                    viewModel = bableViewModel,
-                                                    pendingDeepLink = pendingDeepLink,
-                                                    onConsumeDeepLink = { pendingDeepLinkFlow.value = null },
-                                                    onSignOut = { bableViewModel.signOut(context) },
-                                                )
+                                                BootstrapCrossfadeStage.READY -> {
+                                                    BableApp(
+                                                        viewModel = bableViewModel,
+                                                        pendingDeepLink = pendingDeepLink,
+                                                        onConsumeDeepLink = { pendingDeepLinkFlow.value = null },
+                                                        onSignOut = { bableViewModel.signOut(context) },
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -189,12 +251,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Smooth 120fps launch splash waits seamlessly until content behind it is ready, then dissolves gently
+                    // Smooth 120fps launch & post-login splash dissolves directly into the laid-out content
                     if (showLaunchAnimation) {
-                        BableLaunchSplashOverlay(
-                            isContentReady = isLaunchContentReady,
-                            onFinished = { showLaunchAnimation = false },
-                        )
+                        key(isPostLoginSplash) {
+                            BableLaunchSplashOverlay(
+                                isContentReady = isLaunchContentReady,
+                                isPostLogin = isPostLoginSplash,
+                                onFinished = {
+                                    showLaunchAnimation = false
+                                    isPostLoginSplash = false
+                                },
+                            )
+                        }
                     }
                 }
             }
